@@ -71,6 +71,8 @@ export function recommend(
   const toneNotes: string[] = [];
   const pickActive = (concern: Concern): Active | undefined => {
     const candidates = activesForConcern(concern).filter((a) => {
+      // SPF has its own mandatory slot; it is never the "treat" active.
+      if (a.id === 'sunscreen') return false;
       if (deepTone && a.id === 'glycolic_acid') {
         toneNotes.push(
           'Glycolic acid skipped: azelaic or lactic acid carry lower post-inflammatory pigmentation risk for deeper skin tones.',
