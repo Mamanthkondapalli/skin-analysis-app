@@ -1,0 +1,24 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      # Deterministic and offline: the product catalog is committed, tests use
+      # synthetic images only, and nothing here touches the network.
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm exec -w app tsc -- --noEmit
+      - run: npm test
+      - name: Calibration harness smoke run
+        run: npx tsx scripts/calibration-report.ts --synthetic

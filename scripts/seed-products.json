@@ -1,0 +1,170 @@
+{
+  "_note": "Hand-verified seed set guaranteeing slot coverage. `inci` lists are abbreviated to the key ingredients that drive active detection — full INCI lives at the linked source. Ratings are left null rather than fabricated.",
+  "products": [
+    {
+      "id": "seed-cerave-hydrating-cleanser",
+      "name": "CeraVe Hydrating Facial Cleanser",
+      "brand": "CeraVe",
+      "slot": "cleanse",
+      "inci": ["aqua", "glycerin", "cetearyl alcohol", "ceramide np", "ceramide ap", "ceramide eop", "sodium hyaluronate", "phytosphingosine"],
+      "rating": null,
+      "reviewCount": null,
+      "priceTier": 1,
+      "url": "https://www.cerave.com/skincare/cleansers/hydrating-facial-cleanser"
+    },
+    {
+      "id": "seed-cerave-foaming-cleanser",
+      "name": "CeraVe Foaming Facial Cleanser",
+      "brand": "CeraVe",
+      "slot": "cleanse",
+      "inci": ["aqua", "glycerin", "niacinamide", "ceramide np", "ceramide ap", "sodium hyaluronate"],
+      "rating": null,
+      "reviewCount": null,
+      "priceTier": 1,
+      "url": "https://www.cerave.com/skincare/cleansers/foaming-facial-cleanser"
+    },
+    {
+      "id": "seed-to-niacinamide",
+      "name": "The Ordinary Niacinamide 10% + Zinc 1%",
+      "brand": "The Ordinary",
+      "slot": "treat",
+      "inci": ["aqua", "niacinamide", "pentylene glycol", "zinc pca", "tamarindus indica seed gum"],
+      "rating": null,
+      "reviewCount": null,
+      "priceTier": 1,
+      "url": "https://theordinary.com/en-us/niacinamide-10-zinc-1-serum-100436.html"
+    },
+    {
+      "id": "seed-to-azelaic",
+      "name": "The Ordinary Azelaic Acid Suspension 10%",
+      "brand": "The Ordinary",
+      "slot": "treat",
+      "inci": ["aqua", "isodecyl neopentanoate", "azelaic acid", "dimethicone"],
+      "rating": null,
+      "reviewCount": null,
+      "priceTier": 1,
+      "url": "https://theordinary.com/en-us/azelaic-acid-suspension-10-100418.html"
+    },
+    {
+      "id": "seed-pc-bha",
+      "name": "Paula's Choice Skin Perfecting 2% BHA Liquid Exfoliant",
+      "brand": "Paula's Choice",
+      "slot": "treat",
+      "inci": ["aqua", "methylpropanediol", "butylene glycol", "salicylic acid", "camellia oleifera leaf extract"],
+      "rating": null,
+      "reviewCount": null,
+      "priceTier": 2,
+      "url": "https://www.paulaschoice.com/skin-perfecting-2pct-bha-liquid-exfoliant/201.html"
+    },
+    {
+      "id": "seed-to-retinol",
+      "name": "The Ordinary Retinol 0.5% in Squalane",
+      "brand": "The Ordinary",
+      "slot": "treat",
+      "inci": ["squalane", "caprylic capric triglyceride", "simmondsia chinensis seed oil", "retinol"],
+      "rating": null,
+      "reviewCount": null,
+      "priceTier": 1,
+      "url": "https://theordinary.com/en-us/retinol-0-5-in-squalane-100425.html"
+    },
+    {
+      "id": "seed-differin",
+      "name": "Differin Gel Adapalene 0.1%",
+      "brand": "Differin",
+      "slot": "treat",
+      "inci": ["aqua", "adapalene", "carbomer", "edetate disodium", "methylparaben", "poloxamer 182", "propylene glycol"],
+      "rating": null,
+      "reviewCount": null,
+      "priceTier": 1,
+      "url": "https://www.differin.com/shop/differin-gel"
+    },
+    {
+      "id": "seed-lrp-effaclar-bp",
+      "name": "La Roche-Posay Effaclar Duo Dual Action Acne Treatment",
+      "brand": "La Roche-Posay",
+      "slot": "treat",
+      "inci": ["aqua", "benzoyl peroxide", "glycerin", "dimethicone", "silica"],
+      "rating": null,
+      "reviewCount": null,
+      "priceTier": 2,
+      "url": "https://www.laroche-posay.us/effaclar-duo-acne-treatment"
+    },
+    {
+      "id": "seed-timeless-vitc",
+      "name": "Timeless 20% Vitamin C + E Ferulic Acid Serum",
+      "brand": "Timeless",
+      "slot": "treat",
+      "inci": ["aqua", "l-ascorbic acid", "ethoxydiglycol", "propylene glycol", "tocopherol", "ferulic acid", "sodium hyaluronate"],
+      "rating": null,
+      "reviewCount": null,
+      "priceTier": 2,
+      "url": "https://www.timelessha.com/products/20-vitamin-c-e-ferulic-acid-serum"
+    },
+    {
+      "id": "seed-to-lactic",
+      "name": "The Ordinary Lactic Acid 5% + HA",
+      "brand": "The Ordinary",
+      "slot": "treat",
+      "inci": ["aqua", "lactic acid", "glycerin", "pentylene glycol", "sodium hyaluronate crosspolymer", "tasmannia lanceolata fruit extract"],
+      "rating": null,
+      "reviewCount": null,
+      "priceTier": 1,
+      "url": "https://theordinary.com/en-us/lactic-acid-5-ha-exfoliating-serum-100440.html"
+    },
+    {
+      "id": "seed-to-ha",
+      "name": "The Ordinary Hyaluronic Acid 2% + B5",
+      "brand": "The Ordinary",
+      "slot": "hydrate",
+      "inci": ["aqua", "sodium hyaluronate", "sodium hyaluronate crosspolymer", "panthenol", "ahnfeltia concinna extract"],
+      "rating": null,
+      "reviewCount": null,
+      "priceTier": 1,
+      "url": "https://theordinary.com/en-us/hyaluronic-acid-2-b5-hydrating-serum-100418.html"
+    },
+    {
+      "id": "seed-cerave-moisturizing-cream",
+      "name": "CeraVe Moisturizing Cream",
+      "brand": "CeraVe",
+      "slot": "moisturise",
+      "inci": ["aqua", "glycerin", "cetearyl alcohol", "ceramide np", "ceramide ap", "ceramide eop", "sodium hyaluronate", "dimethicone"],
+      "rating": null,
+      "reviewCount": null,
+      "priceTier": 1,
+      "url": "https://www.cerave.com/skincare/moisturizers/moisturizing-cream"
+    },
+    {
+      "id": "seed-vanicream-moisturizer",
+      "name": "Vanicream Daily Facial Moisturizer",
+      "brand": "Vanicream",
+      "slot": "moisturise",
+      "inci": ["aqua", "glycerin", "squalane", "ceramide np", "sodium hyaluronate", "panthenol"],
+      "rating": null,
+      "reviewCount": null,
+      "priceTier": 1,
+      "url": "https://www.vanicream.com/product/vanicream-daily-facial-moisturizer"
+    },
+    {
+      "id": "seed-eltamd-uv-clear",
+      "name": "EltaMD UV Clear Broad-Spectrum SPF 46",
+      "brand": "EltaMD",
+      "slot": "spf",
+      "inci": ["zinc oxide", "octinoxate", "niacinamide", "sodium hyaluronate", "tocopheryl acetate"],
+      "rating": null,
+      "reviewCount": null,
+      "priceTier": 3,
+      "url": "https://eltamd.com/products/uv-clear-broad-spectrum-spf-46"
+    },
+    {
+      "id": "seed-lrp-anthelios",
+      "name": "La Roche-Posay Anthelios Melt-in Milk SPF 60",
+      "brand": "La Roche-Posay",
+      "slot": "spf",
+      "inci": ["aqua", "avobenzone", "homosalate", "octisalate", "octocrylene", "glycerin"],
+      "rating": null,
+      "reviewCount": null,
+      "priceTier": 2,
+      "url": "https://www.laroche-posay.us/anthelios-melt-in-milk-sunscreen-spf-60"
+    }
+  ]
+}

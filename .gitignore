@@ -1,0 +1,8 @@
+node_modules/
+dist/
+.expo/
+*.log
+.DS_Store
+
+# Calibration photos are of a real face — never commit them.
+calibration-photos/

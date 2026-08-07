@@ -1,0 +1,118 @@
+# Skin Analysis App
+
+A mobile app that scans a face, scores skin across independent concern dimensions,
+and generates a rules-based routine with real products — designed as a closed-loop
+system that changes its recommendation based on measured outcomes, and **knows when it
+cannot measure anything**.
+
+Portfolio project. Not published, not commercial, not medical software.
+
+## Why this is different from "AI reads your skin"
+
+Most apps in this space stop at the scan. The defensible claims here are architectural:
+
+1. **On-device vision.** Capture, quality gate, landmarks, region crops, and attribute
+   measurement run on the phone. Only a dozen floats + a timestamp ever leave the device.
+2. **Two-stage split.** The vision layer produces skin *attributes*; a separate knowledge
+   layer turns attributes into products. The vision code never names a product, so every
+   recommendation traces to a stated, testable reason.
+3. **Noise-floor honesty.** Every concern has a measured σ from a calibration study.
+   Changes smaller than σ are reported as "no measurable change" — never a bare point
+   estimate.
+4. **Rules, not generation.** The routine is constraint satisfaction (slots, hard
+   constraints, ramp-up phases). A conflict checker rejects retinoid+BHA nights,
+   benzoyl-peroxide-oxidises-retinol pairings, stacked exfoliants, and over-exfoliation.
+
+## Architecture
+
+```
+app/                     Expo (React Native, SDK 57) — dark-first UI
+packages/vision/         Pure-TS CV pipeline, zero runtime deps, fully unit-tested
+packages/knowledge/      Ingredient KB, INCI normalisation, ranking, conflicts, routine
+scripts/build-catalog.mjs    Open Beauty Facts → committed catalog (dev-time only)
+scripts/calibration-report.ts  σ-table harness (synthetic demo + real-photo mode)
+```
+
+**Flow:** capture → quality gate (dark/bright/glare/blur/pose, each with a designed
+retake message) → sclera-based white balance → landmark-driven region masks → per-concern
+classical CV measures → attribute vector → skin type (Baumann axes as *rules*, never a
+model output) → ranked products + starter routine + conflict check.
+
+| Concern | Method |
+|---|---|
+| Oiliness | Specular highlight ratio after sclera normalisation (T-zone, cheeks) |
+| Dryness | Mid-scale roughness + flake candidates (cheeks, perioral) |
+| Redness | Mean CIELAB a\* vs surrounding skin (cheeks, nose) |
+| Hyperpigmentation | Patch-median luminance deviation vs regional median (full face) |
+| Pores | High-frequency texture energy (nose, cheeks) |
+| Fine lines | Oriented edge density with orientation coherence (periorbital, forehead) |
+| Skin tone | ITA° from calibrated cheek patch (Del Bino bands) |
+| Acne | Classical lesion-candidate detector: a\* blobs filtered by area + circularity |
+
+## Calibration and the σ table
+
+Nothing is reported without a noise floor. The harness runs the full pipeline over
+repeated scans of the same face and prints the per-concern σ that gates all reporting:
+
+```
+npm run calibrate -- --synthetic          # methodology demo, no real faces
+npm run calibrate -- --photos <dir>       # the real study: 40+ JPEGs, same face
+```
+
+Synthetic variation study (42 scans across exposure × sensor-noise seeds — a
+**methodology demo**, not a real-face σ; the real study is a prerequisite for showing
+scores to any user):
+
+| Concern | σ (score points) |
+|---|---|
+| oiliness | 0.93 |
+| dryness | 7.42 |
+| redness | 3.52 |
+| hyperpigmentation | 1.04 |
+| pores | 3.67 |
+| fineLines | 0.66 |
+| acne | 0.00* |
+
+\* the synthetic study grid injects no lesions, so the acne score is constant — itself a
+useful null-case check. Dryness is the noisiest channel under exposure variation, which
+is exactly what the σ gate exists to absorb.
+
+## Free datasets used
+
+- **Open Beauty Facts** (ODbL 1.0): 180 products with usable INCI lists fetched at dev
+  time into the committed catalog; attribution embedded and shown in-app. Share-alike
+  honoured by this public repo. No product images rehosted.
+- **Seed set**: 15 hand-verified staples (CeraVe, The Ordinary, Differin, EltaMD…) so
+  every routine slot has a known-active product. Ratings left `null`, not fabricated.
+- **ACNE04 etc.**: recorded and deliberately *not* used — research-only licences would
+  foreclose commercialisation. See `data/LICENSE-DATA.md`.
+
+## Running it
+
+```
+npm ci
+npm test                 # 59 tests: vision (synthetic-image monotonicity, colour math,
+                         # quality gate, σ math) + knowledge (INCI, ranking, conflicts)
+npm run typecheck && npm run typecheck:app
+cd app && npx expo start # scan the QR with Expo Go (camera needs a physical device)
+```
+
+The consent screen offers **"Try a sample scan"** which pushes a synthetic face through
+the identical pipeline — the full flow works in any emulator with no camera.
+
+## Honest limitations (M1)
+
+- Landmarks are template-fit (centred frontal face enforced by the capture overlay).
+  The MediaPipe FaceLandmarker dev-build spike is the next scheduled risk item.
+- The σ table shipped here is synthetic; the 40+ real-photo study gates any real release.
+- Acne detection is classical CV, not learned — see dataset licence notes for why.
+- Scores describe **appearance** ("elevated oiliness in the T-zone"), never diagnosis.
+  Anything atypical routes to "see a dermatologist", and nothing in scope ever touches
+  lesion malignancy.
+
+## Roadmap
+
+- **M2:** routine slot solver, ramp-up state machine, tolerance-gated phase graduation.
+- **M3:** baseline storage with capture metadata, matched-condition re-scan gating
+  (`conditionsMatch` already ships in the vision package), paired siamese comparison,
+  one-change-per-cycle decision policy.
