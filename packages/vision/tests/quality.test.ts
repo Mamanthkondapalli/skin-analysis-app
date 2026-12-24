@@ -2,6 +2,8 @@ import { templateLandmarks } from '../src/landmarker';
 import { assessQuality, conditionsMatch } from '../src/quality';
 import { syntheticFace } from '../src/synthetic';
 import { CaptureMetadata } from '../src/types';
+import { measureAll, measureGated } from '../src/pipeline';
+import * as normalize from '../src/normalize';
 
 const ctx = { deviceModel: 'test', flashOn: false, timeOfDayHour: 12 };
 
@@ -55,5 +57,33 @@ describe('matched-condition gating', () => {
 
   it('rejects a night re-scan of a morning baseline', () => {
     expect(conditionsMatch(base, { ...base, timeOfDayHour: 22 }).ok).toBe(false);
+  });
+});
+
+
+describe('product measurement gating', () => {
+  const timestamp = '2026-01-01T12:00:00.000Z';
+
+  it('returns retake without invoking white balance on invalid captures', () => {
+    const img = syntheticFace({ exposure: 0.15 });
+    const whiteBalance = jest.spyOn(normalize, 'estimateWhiteBalance');
+    try {
+      const result = measureGated(img, templateLandmarks(img.width, img.height), ctx, timestamp);
+      expect(result.kind).toBe('retake');
+      expect(result.quality.ok).toBe(false);
+      expect(result).not.toHaveProperty('attributes');
+      expect(whiteBalance).not.toHaveBeenCalled();
+    } finally {
+      whiteBalance.mockRestore();
+    }
+  });
+
+  it('preserves the diagnostic measurements for valid captures', () => {
+    const img = syntheticFace({ texture: 0.4, shine: 0.35, redness: 0.5, lesions: 3, darkPatches: 4, seed: 7 });
+    const lm = templateLandmarks(img.width, img.height);
+    expect(measureGated(img, lm, ctx, timestamp)).toEqual({
+      kind: 'accepted',
+      ...measureAll(img, lm, ctx, timestamp),
+    });
   });
 });
