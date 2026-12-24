@@ -12,7 +12,8 @@
     "typecheck": "npm run typecheck -w @skin/vision && npm run typecheck -w @skin/knowledge",
     "build:catalog": "node scripts/build-catalog.mjs",
     "calibrate": "tsx scripts/calibration-report.ts",
-    "typecheck:app": "npm exec -w app tsc -- --noEmit"
+    "typecheck:app": "npm exec -w app tsc -- --noEmit",
+    "smoke:scan": "node --import tsx scripts/smoke-e2e.ts"
   },
   "devDependencies": {
     "tsx": "^4.23.11"

@@ -20,5 +20,7 @@ jobs:
       - run: npm run typecheck
       - run: npm exec -w app tsc -- --noEmit
       - run: npm test
+      - name: Product scan session smoke (synthetic only)
+        run: npm run smoke:scan
       - name: Calibration harness smoke run
         run: npx tsx scripts/calibration-report.ts --synthetic

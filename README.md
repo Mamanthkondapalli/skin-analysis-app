@@ -91,14 +91,26 @@ is exactly what the σ gate exists to absorb.
 
 ```
 npm ci
-npm test                 # 59 tests: vision (synthetic-image monotonicity, colour math,
+npm test                 # 61 tests: vision (synthetic-image monotonicity, colour math,
                          # quality gate, σ math) + knowledge (INCI, ranking, conflicts)
 npm run typecheck && npm run typecheck:app
+npm run smoke:scan      # deterministic accepted + rejected capture checks
 cd app && npx expo start # scan the QR with Expo Go (camera needs a physical device)
 ```
 
 The consent screen offers **"Try a sample scan"** which pushes a synthetic face through
 the identical pipeline — the full flow works in any emulator with no camera.
+The app and offline integration smoke share `app/src/scanSession.ts`: the
+product path checks capture quality **before** computing any concern scores or
+consulting the recommendation catalog. A rejected capture returns only retake
+issues; accepted captures return measured attributes and a traceable routine.
+
+`npm run smoke:scan` checks the seeded sample is reproducible with fixed
+metadata, has finite bounded scores and a routine without rule conflicts, and
+that simulated dark, bright, glare, and blurred captures produce no scores or
+recommendations. CI runs this integration smoke separately from the 61 unit
+tests and the synthetic calibration harness. These are software-contract
+checks, **not** evidence of real-face measurement or medical accuracy.
 
 ## Honest limitations (M1)
 

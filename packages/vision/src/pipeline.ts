@@ -16,13 +16,15 @@ import {
   AttributeVector,
   ConcernScore,
   FaceLandmarks,
+  QualityReport,
   RawImage,
   ScanResult,
 } from './types';
 
 /**
- * The full on-device measurement pass. Everything here runs on the phone;
- * only the returned AttributeVector (a dozen floats + metadata) ever leaves.
+ * Unconditional measurement pass for calibration and diagnostic experiments.
+ * Product-facing callers should use measureGated so invalid captures never
+ * produce an AttributeVector. Both paths run entirely on-device.
  */
 export function measureAll(
   image: RawImage,
@@ -30,7 +32,31 @@ export function measureAll(
   ctx: CaptureContext,
   timestamp: string,
 ): ScanResult {
+  return measureWithQuality(image, lm, assessQuality(image, lm, ctx), timestamp);
+}
+
+export type GatedScanResult =
+  | { kind: 'retake'; quality: QualityReport }
+  | ({ kind: 'accepted' } & ScanResult);
+
+/** Product path: evaluate capture quality once, before any concern measures. */
+export function measureGated(
+  image: RawImage,
+  lm: FaceLandmarks,
+  ctx: CaptureContext,
+  timestamp: string,
+): GatedScanResult {
   const quality = assessQuality(image, lm, ctx);
+  if (!quality.ok) return { kind: 'retake', quality };
+  return { kind: 'accepted', ...measureWithQuality(image, lm, quality, timestamp) };
+}
+
+function measureWithQuality(
+  image: RawImage,
+  lm: FaceLandmarks,
+  quality: QualityReport,
+  timestamp: string,
+): ScanResult {
   const wb = estimateWhiteBalance(image, lm);
   const balanced = applyWhiteBalance(image, wb);
   const masks = regionMasks(lm, balanced);
