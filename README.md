@@ -94,7 +94,7 @@ npm ci
 npm test                 # 61 tests: vision (synthetic-image monotonicity, colour math,
                          # quality gate, σ math) + knowledge (INCI, ranking, conflicts)
 npm run typecheck && npm run typecheck:app
-npm run smoke:scan      # deterministic accepted + rejected capture checks
+npm run smoke:scan      # deterministic quality-gate + capture recovery checks
 cd app && npx expo start # scan the QR with Expo Go (camera needs a physical device)
 ```
 
@@ -109,7 +109,12 @@ issues; accepted captures return measured attributes and a traceable routine.
 metadata, has finite bounded scores and a routine without rule conflicts, and
 that simulated dark, bright, glare, and blurred captures produce no scores or
 recommendations. CI runs this integration smoke separately from the 61 unit
-tests and the synthetic calibration harness. These are software-contract
+tests and the synthetic calibration harness. The same command exercises the
+Expo recovery boundary: missing/empty/throwing capture, corrupt or empty JPEG,
+a scan failure, and successful sample/encoded synthetic JPEG plus quality
+retake. Failures expose only a stable error code, never raw exception or image
+data, and the app offers retry/back instead of hanging on processing.
+These are software-contract
 checks, **not** evidence of real-face measurement or medical accuracy.
 
 ## Honest limitations (M1)
