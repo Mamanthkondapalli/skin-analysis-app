@@ -1,19 +1,33 @@
 import { CameraView, useCameraPermissions } from 'expo-camera';
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { GhostButton, PrimaryButton, Screen } from '../components';
 import { color, radius, space, type } from '../theme';
+import { attemptCameraCapture } from '../scanAttempt';
 
 export function CaptureScreen({
   onCaptured,
+  onCaptureFailed,
   onBack,
 }: {
   onCaptured: (base64: string) => void;
+  onCaptureFailed: () => void;
   onBack: () => void;
 }) {
   const [permission, requestPermission] = useCameraPermissions();
   const camera = useRef<CameraView>(null);
   const [busy, setBusy] = useState(false);
+  const capturing = useRef(false);
+  const active = useRef(true);
+  useEffect(() => {
+    active.current = true;
+    return () => { active.current = false; };
+  }, []);
+  const goBack = () => {
+    if (!active.current) return;
+    active.current = false;
+    onBack();
+  };
 
   if (!permission?.granted) {
     return (
@@ -26,20 +40,27 @@ export function CaptureScreen({
         <View style={{ flex: 1 }} />
         <PrimaryButton label="Allow camera" onPress={requestPermission} />
         <View style={{ height: space.m }} />
-        <GhostButton label="Back" onPress={onBack} />
+        <GhostButton label="Back" onPress={goBack} />
       </Screen>
     );
   }
 
   const capture = async () => {
-    if (busy || !camera.current) return;
+    if (!active.current || capturing.current || !camera.current) return;
+    const device = camera.current;
+    capturing.current = true;
     setBusy(true);
-    try {
-      const photo = await camera.current.takePictureAsync({ base64: true, quality: 0.5 });
-      if (photo?.base64) onCaptured(photo.base64);
-    } finally {
-      setBusy(false);
-    }
+    const result = await attemptCameraCapture(
+      () => device.takePictureAsync({ base64: true, quality: 0.5 }),
+    );
+    // A camera promise may resolve after Back or unmount. Never reopen the
+    // scan from a discarded capture, and avoid touching unmounted state.
+    if (!active.current) return;
+    active.current = false; // one capture handoff per mounted screen
+    capturing.current = false;
+    setBusy(false);
+    if (result.name === 'captured') onCaptured(result.base64);
+    else onCaptureFailed();
   };
 
   return (
@@ -54,7 +75,7 @@ export function CaptureScreen({
       <View style={styles.controls}>
         <PrimaryButton label={busy ? 'Capturing…' : 'Capture'} onPress={capture} disabled={busy} />
         <View style={{ height: space.m }} />
-        <GhostButton label="Back" onPress={onBack} />
+        <GhostButton label="Back" onPress={goBack} />
       </View>
     </Screen>
   );

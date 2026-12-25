@@ -1,71 +1,44 @@
-import React, { useEffect, useState } from 'react';
+import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { Screen } from '../components';
+import { GhostButton, PrimaryButton, Screen } from '../components';
+import { ScanErrorCode } from '../scanAttempt';
 import { color, space, type } from '../theme';
 
-/**
- * No spinner. The steps shown are the steps actually running — the pipeline
- * yields between measurements so each region illuminates as it is measured.
- */
-export const STEPS = [
-  'Settling landmarks',
-  'White balance from sclera',
-  'T-zone — oiliness',
-  'Cheeks — redness',
-  'Cheeks — dryness',
-  'Full face — tone evenness',
-  'Nose — pore texture',
-  'Periorbital — fine lines',
-  'Full face — blemish activity',
-] as const;
-
-export function ProcessingScreen({ activeStep }: { activeStep: number }) {
-  const [dots, setDots] = useState('');
-  useEffect(() => {
-    const t = setInterval(() => setDots((d) => (d.length >= 3 ? '' : d + '.')), 350);
-    return () => clearInterval(t);
-  }, []);
-
+/** The CV session is synchronous; don't present invented per-step progress. */
+export function ProcessingScreen() {
   return (
     <Screen>
-      <Text style={styles.title}>Measuring{dots}</Text>
-      <View style={{ height: space.xl }} />
-      {STEPS.map((label, i) => {
-        const state = i < activeStep ? 'done' : i === activeStep ? 'active' : 'pending';
-        return (
-          <View key={label} style={styles.row}>
-            <View
-              style={[
-                styles.dot,
-                state === 'done' && { backgroundColor: color.accentDim },
-                state === 'active' && { backgroundColor: color.accent },
-              ]}
-            />
-            <Text
-              style={[
-                styles.step,
-                state === 'active' && { color: color.textPrimary },
-                state === 'done' && { color: color.textSecondary },
-              ]}
-            >
-              {label}
-            </Text>
-          </View>
-        );
-      })}
+      <Text style={styles.title} accessibilityRole="header">Checking capture</Text>
+      <Text style={styles.body}>
+        Capture quality is checked first. Only a usable capture proceeds to measurement and routine generation.
+      </Text>
+    </Screen>
+  );
+}
+
+const recoveryMessage: Record<ScanErrorCode, string> = {
+  capture_failed: 'The camera did not return a usable photo.',
+  invalid_capture: 'The captured image could not be read.',
+  scan_failed: 'The scan did not finish successfully.',
+};
+
+export function ScanErrorScreen({
+  code, onRetry, onBack,
+}: { code: ScanErrorCode; onRetry: () => void; onBack: () => void }) {
+  return (
+    <Screen>
+      <Text style={styles.title} accessibilityRole="header">Scan couldn't finish</Text>
+      <Text style={styles.body}>{recoveryMessage[code]}</Text>
+      <Text style={styles.body}>No scores or recommendations are available for this attempt.</Text>
+      <View style={{ flex: 1 }} />
+      <PrimaryButton label="Try again" onPress={onRetry} />
+      <View style={{ height: space.m }} />
+      <GhostButton label="Back to start" onPress={onBack} />
     </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  title: { ...type.title, color: color.textPrimary },
-  row: { flexDirection: 'row', alignItems: 'center', marginBottom: space.l },
-  dot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    backgroundColor: color.surfaceRaised,
-    marginRight: space.m,
-  },
-  step: { ...type.body, color: color.textMuted },
+  title: { ...type.title, color: color.textPrimary, marginBottom: space.m },
+  body: { ...type.body, color: color.textSecondary, marginBottom: space.m },
 });
