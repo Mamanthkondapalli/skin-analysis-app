@@ -1,9 +1,11 @@
 /** Deterministic product-session integration smoke, using the app's real entry point. */
 import assert from 'node:assert/strict';
+import * as jpeg from 'jpeg-js';
 import { syntheticFace, QualityIssue } from '../packages/vision/src';
 import { Catalog } from '../packages/knowledge/src';
 import catalogJson from '../packages/knowledge/data/catalog.json';
 import { createSampleScan, runScanSession } from '../app/src/scanSession';
+import { attemptCameraCapture, runScanAttempt } from '../app/src/scanAttempt';
 
 const catalog = catalogJson as unknown as Catalog;
 const ctx = { deviceModel: 'smoke', flashOn: false, timeOfDayHour: 12 };
@@ -62,3 +64,47 @@ for (const [scenario, image, issue] of rejected) {
 }
 
 console.log('SCAN SESSION SMOKE PASS: 1 accepted and 4 rejected synthetic checks');
+
+
+// Exercise the same acquisition/decode/session failure boundary used by Expo.
+async function verifyRecovery() {
+  assert.deepEqual(await attemptCameraCapture(async () => undefined),
+    { name: 'error', code: 'capture_failed' });
+  assert.deepEqual(await attemptCameraCapture(async () => ({ base64: '  ' })),
+    { name: 'error', code: 'capture_failed' });
+  assert.deepEqual(await attemptCameraCapture(async () => { throw new Error('private camera detail'); }),
+    { name: 'error', code: 'capture_failed' });
+
+  for (const base64 of ['', 'not-a-jpeg']) {
+    assert.deepEqual(runScanAttempt({ kind: 'camera', base64 }, ctx, timestamp, inaccessibleCatalog),
+      { name: 'error', code: 'invalid_capture' });
+  }
+  assert.deepEqual(runScanAttempt({ kind: 'sample' }, ctx, timestamp, inaccessibleCatalog),
+    { name: 'error', code: 'scan_failed' });
+  assert.deepEqual(runScanAttempt({ kind: 'sample' }, ctx, timestamp, catalog), sample);
+
+  const encoded = (image: ReturnType<typeof syntheticFace>) =>
+    Buffer.from(jpeg.encode({
+      width: image.width, height: image.height, data: Buffer.from(image.data),
+    }, 100).data).toString('base64');
+
+  const jpegBase64 = encoded(createSampleScan());
+  const camera = await attemptCameraCapture(async () => ({ base64: jpegBase64 }));
+  assert.deepEqual(camera, { name: 'captured', base64: jpegBase64 });
+  const accepted = runScanAttempt({ kind: 'camera', base64: jpegBase64 }, ctx, timestamp, catalog);
+  assert.equal(accepted.name, 'results', 'decoded synthetic sample should reach results');
+
+  const dark = runScanAttempt(
+    { kind: 'camera', base64: encoded(syntheticFace({ skin: [30, 30, 30], texture: 0.4 })) },
+    ctx, timestamp, inaccessibleCatalog,
+  );
+  assert.equal(dark.name, 'retake');
+  assert.ok(dark.quality.issues.some((issue) => issue.code === 'too_dark'));
+  assert.ok(!('attributes' in dark) && !('recommendation' in dark));
+  console.log('RECOVERY SMOKE PASS: camera reject/missing/empty, decode errors, scan failure, sample/valid JPEG and quality retake');
+}
+
+void verifyRecovery().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});
