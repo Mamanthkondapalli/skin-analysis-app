@@ -1,0 +1,168 @@
+import type { Recommendation } from '@skin/knowledge';
+import type { ScanError, ScanSource } from './scanAttempt';
+import type { ScanSession } from './scanSession';
+
+type ReturnRoute = 'capture' | 'consent';
+
+type StageData =
+  | { name: 'consent' }
+  | { name: 'capture' }
+  | { name: 'processing'; retry: ReturnRoute }
+  | (ScanError & { retry: ReturnRoute })
+  | ScanSession
+  | { name: 'routine'; recommendation: Recommendation };
+
+export type Stage = StageData & { readonly revision: number };
+
+export type FlowAction =
+  | { type: 'agree' }
+  | { type: 'demo' }
+  | { type: 'captured'; base64: string }
+  | { type: 'capture_failed' }
+  | { type: 'back' }
+  | { type: 'retry' }
+  | { type: 'next' };
+
+type Dependencies = {
+  run: (source: ScanSource) => ScanSession | ScanError;
+  // Schedule the next turn; return a cancellation function. The callback may
+  // still arrive after cancellation, so identity checks are required regardless.
+  schedule: (callback: () => void) => () => void;
+};
+
+type Pending = {
+  token: object;
+  stage: Stage;
+  source: ScanSource | null;
+  retry: ReturnRoute;
+  cancel: (() => void) | null;
+};
+
+/**
+ * Owns the product navigation/attempt lifecycle, shared by Expo and the
+ * deterministic smoke runner. Screen events carry the exact rendered snapshot,
+ * not merely a route name. Raw capture bytes are never part of a snapshot.
+ */
+export function createScanFlow({ run, schedule }: Dependencies) {
+  let revision = 0;
+  let current: Stage = { name: 'consent', revision };
+  let active = true;
+  let pending: Pending | null = null;
+  const listeners = new Set<() => void>();
+
+  const getSnapshot = () => current;
+  const subscribe = (listener: () => void) => {
+    listeners.add(listener);
+    return () => { listeners.delete(listener); };
+  };
+  const publish = (data: StageData) => {
+    current = { ...data, revision: ++revision };
+    for (const listener of listeners) listener();
+  };
+
+  const discardPending = () => {
+    const abandoned = pending;
+    pending = null;
+    if (abandoned) {
+      abandoned.source = null;
+      const cancel = abandoned.cancel;
+      abandoned.cancel = null;
+      cancel?.();
+    }
+  };
+
+  // A disposed flow rejects old events even if an effect is reactivated (React
+  // StrictMode). Reset without notifying listeners during unmount.
+  const dispose = () => {
+    active = false;
+    discardPending();
+    current = { name: 'consent', revision: ++revision };
+  };
+
+  const activate = () => {
+    if (!active) {
+      active = true;
+      publish({ name: 'consent' });
+    }
+  };
+
+  const finish = (token: object) => {
+    const attempt = pending;
+    if (!active || !attempt || attempt.token !== token ||
+        current !== attempt.stage || attempt.source === null) return;
+    const source = attempt.source;
+    attempt.source = null;
+    attempt.cancel = null;
+    pending = null;
+
+    let result: ScanSession | ScanError;
+    try {
+      result = run(source);
+    } catch {
+      result = { name: 'error', code: 'scan_failed' };
+    }
+    // Even a reentrant injected runner cannot overwrite a newer navigation.
+    if (!active || current !== attempt.stage) return;
+    publish(result.name === 'error' ? { ...result, retry: attempt.retry } : result);
+  };
+
+  const callbackFor = (token: object) => () => finish(token);
+
+  const start = (source: ScanSource) => {
+    const retry = source.kind === 'camera' ? 'capture' : 'consent';
+    const stage: Stage = { name: 'processing', retry, revision: ++revision };
+    const token = {};
+    const attempt: Pending = { token, stage, source, retry, cancel: null };
+    pending = attempt;
+    current = stage;
+    for (const listener of listeners) listener();
+    if (pending !== attempt || !active || current !== stage) return;
+
+    try {
+      // Closure retains only a token, not the raw image.
+      const cancel = schedule(callbackFor(token));
+      if (pending === attempt) attempt.cancel = cancel;
+      else cancel();
+    } catch {
+      if (pending !== attempt || current !== stage || !active) return;
+      discardPending();
+      publish({ name: 'error', code: 'scan_failed', retry });
+    }
+  };
+
+  const dispatch = (expected: Stage, action: FlowAction): boolean => {
+    if (!active || current !== expected) return false;
+    if (action.type === 'back' && current.name !== 'consent') {
+      const route = current.name === 'processing' ? current.retry : 'consent';
+      discardPending();
+      publish({ name: route });
+      return true;
+    }
+
+    switch (current.name) {
+      case 'consent':
+        if (action.type === 'agree') { publish({ name: 'capture' }); return true; }
+        if (action.type === 'demo') { start({ kind: 'sample' }); return true; }
+        break;
+      case 'capture':
+        if (action.type === 'captured') { start({ kind: 'camera', base64: action.base64 }); return true; }
+        if (action.type === 'capture_failed') {
+          publish({ name: 'error', code: 'capture_failed', retry: 'capture' });
+          return true;
+        }
+        break;
+      case 'error':
+        if (action.type === 'retry') { publish({ name: current.retry }); return true; }
+        break;
+      case 'retake':
+        if (action.type === 'retry') { publish({ name: 'capture' }); return true; }
+        break;
+      case 'results':
+        if (action.type === 'next') { publish({ name: 'routine', recommendation: current.recommendation }); return true; }
+        break;
+    }
+    return false;
+  };
+
+  return { getSnapshot, subscribe, dispatch, activate, dispose };
+}
