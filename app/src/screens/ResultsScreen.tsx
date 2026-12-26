@@ -2,7 +2,7 @@ import { AttributeVector, Concern, toneClass } from '@skin/vision';
 import { Recommendation } from '@skin/knowledge';
 import React from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
-import { Card, PrimaryButton, Screen, ScoreBar } from '../components';
+import { Card, GhostButton, PrimaryButton, Screen, ScoreBar } from '../components';
 import { color, space, type } from '../theme';
 
 const LABELS: Record<Concern, string> = {
@@ -23,10 +23,12 @@ export function ResultsScreen({
   attributes,
   recommendation,
   onNext,
+  onBack,
 }: {
   attributes: AttributeVector;
   recommendation: Recommendation;
   onNext: () => void;
+  onBack: () => void;
 }) {
   const st = recommendation.skinType;
   return (
@@ -74,6 +76,8 @@ export function ResultsScreen({
         </Text>
         <View style={{ height: space.xl }} />
         <PrimaryButton label="See your routine" onPress={onNext} />
+        <View style={{ height: space.m }} />
+        <GhostButton label="Start over" onPress={onBack} />
       </ScrollView>
     </Screen>
   );
