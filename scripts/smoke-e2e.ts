@@ -5,7 +5,9 @@ import { syntheticFace, QualityIssue } from '../packages/vision/src';
 import { Catalog } from '../packages/knowledge/src';
 import catalogJson from '../packages/knowledge/data/catalog.json';
 import { createSampleScan, runScanSession } from '../app/src/scanSession';
-import { attemptCameraCapture, runScanAttempt } from '../app/src/scanAttempt';
+import { attemptCameraCapture, runScanAttempt, type ScanSource } from '../app/src/scanAttempt';
+
+import { createScanFlow } from '../app/src/scanFlow';
 
 const catalog = catalogJson as unknown as Catalog;
 const ctx = { deviceModel: 'smoke', flashOn: false, timeOfDayHour: 12 };
@@ -102,6 +104,200 @@ async function verifyRecovery() {
   assert.ok(dark.quality.issues.some((issue) => issue.code === 'too_dark'));
   assert.ok(!('attributes' in dark) && !('recommendation' in dark));
   console.log('RECOVERY SMOKE PASS: camera reject/missing/empty, decode errors, scan failure, sample/valid JPEG and quality retake');
+  verifyFlow(jpegBase64, encoded(syntheticFace({ skin: [30, 30, 30], texture: 0.4 })));
+}
+
+// Same state controller as App.tsx, with an intentionally adversarial scheduler.
+// All photos are synthetic; force a cancelled callback to run as if already queued.
+function verifyFlow(goodJpeg: string, darkJpeg: string) {
+  const queue: Array<{ callback: () => void; cancelled: boolean }> = [];
+  let runs = 0;
+  let failSample = false;
+  const flow = createScanFlow({
+    run: source => {
+      runs++;
+      return runScanAttempt(source, ctx, timestamp, failSample ? inaccessibleCatalog : catalog);
+    },
+    schedule: callback => {
+      const job = { callback, cancelled: false };
+      queue.push(job);
+      return () => { job.cancelled = true; };
+    },
+  });
+  const snapshot = flow.getSnapshot;
+  const launch = () => {
+    assert.equal(snapshot().name, 'consent');
+    assert.ok(flow.dispatch(snapshot(), { type: 'agree' }));
+    assert.equal(snapshot().name, 'capture');
+    return snapshot();
+  };
+  const back = () => assert.ok(flow.dispatch(snapshot(), { type: 'back' }));
+  const consent1 = snapshot();
+  assert.equal(flow.dispatch(consent1, { type: 'back' }), false, 'native Back at consent should remain unhandled');
+  const capture1 = launch();
+  back();
+  assert.equal(snapshot().name, 'consent');
+  assert.equal(flow.dispatch(consent1, { type: 'demo' }), false);
+  const capture2 = launch();
+  assert.notEqual(capture1.revision, capture2.revision);
+  assert.equal(flow.dispatch(capture1, { type: 'captured', base64: goodJpeg }), false);
+  assert.equal(flow.dispatch(capture1, { type: 'capture_failed' }), false);
+  assert.equal(flow.dispatch(capture1, { type: 'back' }), false);
+  assert.equal(snapshot(), capture2);
+  assert.equal(queue.length, 0);
+  console.log('flow: stale consent/camera callbacks cannot act after returning to same route');
+
+  assert.ok(flow.dispatch(capture2, { type: 'captured', base64: goodJpeg }));
+  const processing1 = snapshot();
+  assert.equal(processing1.name, 'processing');
+  assert.deepEqual(Object.keys(processing1).sort(), ['name', 'retry', 'revision']);
+  assert.equal(flow.dispatch(capture2, { type: 'captured', base64: goodJpeg }), false);
+  assert.equal(queue.length, 1);
+  back(); // Android hardware Back while waiting for the deferred CV callback
+  assert.equal(snapshot().name, 'capture');
+  assert.ok(queue[0].cancelled);
+  assert.ok(flow.dispatch(snapshot(), { type: 'captured', base64: goodJpeg }));
+  const processing2 = snapshot();
+  assert.notEqual(processing1.revision, processing2.revision);
+  queue[0].callback();
+  assert.equal(runs, 0);
+  assert.equal(snapshot(), processing2);
+  assert.equal(flow.dispatch(processing1, { type: 'back' }), false);
+  queue[1].callback();
+  assert.equal(runs, 1);
+  assert.equal(snapshot().name, 'results');
+  const results1 = snapshot();
+  queue[1].callback();
+  assert.equal(runs, 1);
+  assert.equal(snapshot(), results1);
+  console.log('flow: Back discards pending preview; even forced late timer cannot replace new attempt');
+
+  back(); // Start over from results
+  assert.equal(snapshot().name, 'consent');
+  assert.deepEqual(Object.keys(snapshot()).sort(), ['name', 'revision']);
+  assert.ok(flow.dispatch(snapshot(), { type: 'demo' }));
+  queue[2].callback();
+  const results2 = snapshot();
+  assert.equal(results2.name, 'results');
+  assert.equal(flow.dispatch(results1, { type: 'next' }), false);
+  assert.equal(flow.dispatch(results1, { type: 'back' }), false);
+  assert.ok(flow.dispatch(results2, { type: 'next' }));
+  assert.equal(snapshot().name, 'routine');
+  back();
+  assert.equal(snapshot().name, 'consent');
+  console.log('flow: results discard removes session data; stale result actions cannot advance a new scan');
+
+  const capture3 = launch();
+  assert.ok(flow.dispatch(capture3, { type: 'capture_failed' }));
+  const acquisitionError = snapshot();
+  assert.equal(acquisitionError.name, 'error');
+  if (acquisitionError.name !== 'error') throw new Error('expected acquisition error');
+  assert.equal(acquisitionError.code, 'capture_failed');
+  assert.equal(acquisitionError.retry, 'capture');
+  assert.ok(flow.dispatch(acquisitionError, { type: 'retry' }));
+  assert.ok(flow.dispatch(snapshot(), { type: 'captured', base64: 'not-a-jpeg' }));
+  queue[3].callback();
+  const decodeError = snapshot();
+  assert.equal(decodeError.name, 'error');
+  if (decodeError.name !== 'error') throw new Error('expected decode error');
+  assert.equal(decodeError.code, 'invalid_capture');
+  assert.equal(decodeError.retry, 'capture');
+  assert.equal(flow.dispatch(acquisitionError, { type: 'retry' }), false);
+  assert.equal(flow.dispatch(acquisitionError, { type: 'back' }), false);
+  assert.ok(flow.dispatch(decodeError, { type: 'retry' }));
+  assert.ok(flow.dispatch(snapshot(), { type: 'captured', base64: darkJpeg }));
+  queue[4].callback();
+  const retake = snapshot();
+  assert.equal(retake.name, 'retake');
+  assert.ok(!('attributes' in retake) && !('recommendation' in retake));
+  assert.ok(flow.dispatch(retake, { type: 'retry' }));
+  assert.equal(snapshot().name, 'capture');
+  assert.ok(flow.dispatch(snapshot(), { type: 'captured', base64: darkJpeg }));
+  queue[5].callback();
+  assert.equal(snapshot().name, 'retake');
+  assert.equal(flow.dispatch(retake, { type: 'back' }), false);
+  back();
+  assert.equal(snapshot().name, 'consent');
+  failSample = true;
+  assert.ok(flow.dispatch(snapshot(), { type: 'demo' }));
+  queue[6].callback();
+  const sampleError = snapshot();
+  assert.equal(sampleError.name, 'error');
+  if (sampleError.name !== 'error') throw new Error('expected sample error');
+  assert.equal(sampleError.code, 'scan_failed');
+  assert.equal(sampleError.retry, 'consent');
+  assert.ok(flow.dispatch(sampleError, { type: 'retry' }));
+  assert.equal(snapshot().name, 'consent');
+  failSample = false;
+  console.log('flow: acquisition/decode/sample errors preserve source-specific retry; rejected images have no scores');
+
+  assert.ok(flow.dispatch(snapshot(), { type: 'demo' }));
+  const beforeDispose = runs;
+  back(); // pending sample returns to consent, never runs
+  assert.equal(snapshot().name, 'consent');
+  assert.ok(queue[7].cancelled);
+  queue[7].callback();
+  assert.equal(runs, beforeDispose);
+  assert.ok(flow.dispatch(snapshot(), { type: 'demo' }));
+  const processing3 = snapshot();
+  flow.dispose();
+  assert.ok(queue[8].cancelled);
+  assert.equal(flow.dispatch(processing3, { type: 'back' }), false);
+  queue[8].callback();
+  assert.equal(runs, beforeDispose);
+  flow.activate();
+  assert.equal(snapshot().name, 'consent');
+  assert.ok(flow.dispatch(snapshot(), { type: 'demo' }));
+  const processing4 = snapshot();
+  queue[8].callback();
+  assert.equal(snapshot(), processing4);
+  assert.equal(runs, beforeDispose);
+  queue[9].callback();
+  assert.equal(snapshot().name, 'results');
+  assert.equal(runs, beforeDispose + 1);
+  console.log('flow: dispose/reactivate invalidates pending and old screen events');
+
+  // Subscriber reentrancy on transition is safe: it can navigate away before
+  // the preview is queued. A runner that navigates cannot publish stale output.
+  let scheduled = false;
+  const reentrant = createScanFlow({
+    run: () => { throw new Error('must not run'); },
+    schedule: () => { scheduled = true; return () => {}; },
+  });
+  const unsubscribe = reentrant.subscribe(() => {
+    const state = reentrant.getSnapshot();
+    if (state.name === 'processing') reentrant.dispatch(state, { type: 'back' });
+  });
+  assert.ok(reentrant.dispatch(reentrant.getSnapshot(), { type: 'demo' }));
+  unsubscribe();
+  assert.equal(scheduled, false);
+  assert.equal(reentrant.getSnapshot().name, 'consent');
+
+  let queued: () => void = () => { throw new Error('not queued'); };
+  const duringRun = createScanFlow({
+    run: (source: ScanSource) => {
+      duringRun.dispatch(duringRun.getSnapshot(), { type: 'back' });
+      return runScanAttempt(source, ctx, timestamp, catalog);
+    },
+    schedule: callback => { queued = callback; return () => {}; },
+  });
+  assert.ok(duringRun.dispatch(duringRun.getSnapshot(), { type: 'agree' }));
+  assert.ok(duringRun.dispatch(duringRun.getSnapshot(), { type: 'captured', base64: goodJpeg }));
+  queued();
+  assert.equal(duringRun.getSnapshot().name, 'capture');
+
+  const scheduleFailure = createScanFlow({
+    run: () => { throw new Error('must not run'); },
+    schedule: () => { throw new Error('private scheduler detail'); },
+  });
+  assert.ok(scheduleFailure.dispatch(scheduleFailure.getSnapshot(), { type: 'demo' }));
+  const failure = scheduleFailure.getSnapshot();
+  assert.equal(failure.name, 'error');
+  if (failure.name !== 'error') throw new Error('expected scheduling error');
+  assert.equal(failure.code, 'scan_failed');
+  assert.equal(failure.retry, 'consent');
+  assert.ok(!JSON.stringify(failure).includes('private scheduler detail'));
+  console.log('FLOW SMOKE PASS: stale events/timers, source recovery, restart, disposal and reentrancy');
 }
 
 void verifyRecovery().catch((error) => {

@@ -1,16 +1,18 @@
 import { QualityReport } from '@skin/vision';
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { Card, PrimaryButton, Screen } from '../components';
+import { Card, GhostButton, PrimaryButton, Screen } from '../components';
 import { color, space, type } from '../theme';
 
 /** The error state gets the same design attention as results. */
 export function RetakeScreen({
   quality,
   onRetake,
+  onBack,
 }: {
   quality: QualityReport;
   onRetake: () => void;
+  onBack: () => void;
 }) {
   return (
     <Screen>
@@ -27,6 +29,8 @@ export function RetakeScreen({
       ))}
       <View style={{ flex: 1 }} />
       <PrimaryButton label="Retake" onPress={onRetake} />
+      <View style={{ height: space.m }} />
+      <GhostButton label="Back to start" onPress={onBack} />
     </Screen>
   );
 }
