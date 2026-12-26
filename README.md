@@ -94,7 +94,7 @@ npm ci
 npm test                 # 61 tests: vision (synthetic-image monotonicity, colour math,
                          # quality gate, σ math) + knowledge (INCI, ranking, conflicts)
 npm run typecheck && npm run typecheck:app
-npm run smoke:scan      # deterministic quality-gate + capture recovery checks
+npm run smoke:scan      # deterministic quality-gate + capture recovery + navigation checks
 cd app && npx expo start # scan the QR with Expo Go (camera needs a physical device)
 ```
 
@@ -114,8 +114,19 @@ Expo recovery boundary: missing/empty/throwing capture, corrupt or empty JPEG,
 a scan failure, and successful sample/encoded synthetic JPEG plus quality
 retake. Failures expose only a stable error code, never raw exception or image
 data, and the app offers retry/back instead of hanging on processing.
-These are software-contract
-checks, **not** evidence of real-face measurement or medical accuracy.
+The app and smoke also share the scan-flow controller in
+`app/src/scanFlow.ts`. Each screen's callbacks are tied to its rendered
+session revision: a late camera result, duplicate tap, or obsolete retry cannot
+change a newer scan, even if navigation returns to the same screen. Results and
+retake screens offer an explicit return to the start; Android hardware Back
+returns from a screen and discards a deferred scan before synchronous work
+begins. The controller releases its pending capture payload when the flow is abandoned;
+snapshots do not contain photo bytes. This is not deletion of native camera cache files. Once synchronous vision starts it cannot
+be interrupted by a UI event. The smoke forces stale callbacks after discard,
+retry, and disposal, using real scan entry points with synthetic images and a
+deterministic scheduler. These are software-contract checks, **not** native
+camera or hardware Back device tests, real-face measurement, or medical
+accuracy evidence.
 
 ## Honest limitations (M1)
 
