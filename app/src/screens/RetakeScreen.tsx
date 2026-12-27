@@ -6,20 +6,23 @@ import { color, space, type } from '../theme';
 
 /** The error state gets the same design attention as results. */
 export function RetakeScreen({
+  source,
   quality,
   onRetake,
   onBack,
 }: {
+  source: 'camera' | 'sample';
   quality: QualityReport;
   onRetake: () => void;
   onBack: () => void;
 }) {
   return (
     <Screen>
-      <Text style={styles.title}>Not measurable yet</Text>
+      <Text style={styles.title}>{source === 'sample' ? 'Synthetic sample not measurable' : 'Not measurable yet'}</Text>
       <Text style={styles.body}>
-        Nothing was scored from that capture — measuring through these issues
-        would produce numbers that look precise but mean nothing.
+        {source === 'sample'
+          ? 'Nothing was scored from this synthetic sample. Return to the sample options without opening the camera.'
+          : 'Nothing was scored from that capture — measuring through these issues would produce numbers that look precise but mean nothing.'}
       </Text>
       <View style={{ height: space.xl }} />
       {quality.issues.map((issue) => (
@@ -28,7 +31,7 @@ export function RetakeScreen({
         </Card>
       ))}
       <View style={{ flex: 1 }} />
-      <PrimaryButton label="Retake" onPress={onRetake} />
+      <PrimaryButton label={source === 'sample' ? 'Back to sample options' : 'Retake'} onPress={onRetake} />
       <View style={{ height: space.m }} />
       <GhostButton label="Back to start" onPress={onBack} />
     </Screen>

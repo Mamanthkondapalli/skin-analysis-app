@@ -20,12 +20,13 @@ export function ConsentScreen({
       <View style={{ height: space.xl }} />
       <Text style={styles.heading}>Before you scan</Text>
       <Text style={styles.body}>
-        Your face is analysed entirely on this device. The photo never leaves
-        your phone — only a dozen numbers describing skin attributes are stored.
+        The app processes captures locally and does not upload scan data or save
+        a scan history. Camera runtimes may create temporary cache files.
       </Text>
       <Text style={styles.body}>
-        Scanning creates measurements derived from your face geometry. By
-        continuing you consent to this processing on your device.
+        Camera scans create measurements derived from face geometry. By
+        agreeing, you consent to that local processing. The synthetic sample
+        needs no camera or personal photo.
       </Text>
       <Text style={styles.caption}>
         This app describes how skin looks. It does not diagnose or treat any

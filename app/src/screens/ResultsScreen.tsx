@@ -20,11 +20,13 @@ const ORDER: Concern[] = [
 ];
 
 export function ResultsScreen({
+  source,
   attributes,
   recommendation,
   onNext,
   onBack,
 }: {
+  source: 'camera' | 'sample';
   attributes: AttributeVector;
   recommendation: Recommendation;
   onNext: () => void;
@@ -34,7 +36,10 @@ export function ResultsScreen({
   return (
     <Screen style={{ paddingHorizontal: 0 }}>
       <ScrollView contentContainerStyle={{ paddingHorizontal: space.xl, paddingBottom: space.xl }}>
-        <Text style={styles.title}>Your skin today</Text>
+        <Text style={styles.title}>{source === 'sample' ? 'Synthetic sample results' : 'Your skin today'}</Text>
+        {source === 'sample' && (
+          <Text style={styles.caption}>Synthetic example — not measurements of your skin.</Text>
+        )}
         <View style={styles.chips}>
           {[st.oilDry, st.sensitivity, st.pigmentation, st.aging].map((axis) => (
             <View key={axis} style={styles.chip}>
@@ -71,11 +76,12 @@ export function ResultsScreen({
           );
         })}
         <Text style={styles.caption}>
-          Scores describe appearance under today's capture conditions, not a
-          medical assessment.
+          {source === 'sample'
+            ? 'These example scores illustrate the pipeline, not a personal or medical assessment.'
+            : "Scores describe appearance under today's capture conditions, not a medical assessment."}
         </Text>
         <View style={{ height: space.xl }} />
-        <PrimaryButton label="See your routine" onPress={onNext} />
+        <PrimaryButton label={source === 'sample' ? 'See sample routine' : 'See your routine'} onPress={onNext} />
         <View style={{ height: space.m }} />
         <GhostButton label="Start over" onPress={onBack} />
       </ScrollView>
