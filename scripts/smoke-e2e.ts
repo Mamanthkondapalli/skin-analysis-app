@@ -167,6 +167,7 @@ function verifyFlow(goodJpeg: string, darkJpeg: string) {
   assert.equal(runs, 1);
   assert.equal(snapshot().name, 'results');
   const results1 = snapshot();
+  assert.equal(results1.name === 'results' && results1.source, 'camera');
   queue[1].callback();
   assert.equal(runs, 1);
   assert.equal(snapshot(), results1);
@@ -179,10 +180,13 @@ function verifyFlow(goodJpeg: string, darkJpeg: string) {
   queue[2].callback();
   const results2 = snapshot();
   assert.equal(results2.name, 'results');
+  assert.equal(results2.name === 'results' && results2.source, 'sample');
   assert.equal(flow.dispatch(results1, { type: 'next' }), false);
   assert.equal(flow.dispatch(results1, { type: 'back' }), false);
   assert.ok(flow.dispatch(results2, { type: 'next' }));
-  assert.equal(snapshot().name, 'routine');
+  const routine = snapshot();
+  assert.equal(routine.name, 'routine');
+  assert.equal(routine.name === 'routine' && routine.source, 'sample');
   back();
   assert.equal(snapshot().name, 'consent');
   console.log('flow: results discard removes session data; stale result actions cannot advance a new scan');
@@ -209,6 +213,7 @@ function verifyFlow(goodJpeg: string, darkJpeg: string) {
   queue[4].callback();
   const retake = snapshot();
   assert.equal(retake.name, 'retake');
+  assert.equal(retake.name === 'retake' && retake.source, 'camera');
   assert.ok(!('attributes' in retake) && !('recommendation' in retake));
   assert.ok(flow.dispatch(retake, { type: 'retry' }));
   assert.equal(snapshot().name, 'capture');
@@ -256,6 +261,21 @@ function verifyFlow(goodJpeg: string, darkJpeg: string) {
   assert.equal(snapshot().name, 'results');
   assert.equal(runs, beforeDispose + 1);
   console.log('flow: dispose/reactivate invalidates pending and old screen events');
+
+  // A rejected sample must never take the real camera route without explicit consent.
+  const rejectedSample = createScanFlow({
+    run: () => runScanSession(rejected[0][1], ctx, timestamp, inaccessibleCatalog),
+    schedule: callback => { callback(); return () => {}; },
+  });
+  assert.ok(rejectedSample.dispatch(rejectedSample.getSnapshot(), { type: 'demo' }));
+  const sampleRetake = rejectedSample.getSnapshot();
+  assert.equal(sampleRetake.name, 'retake');
+  assert.equal(sampleRetake.name === 'retake' && sampleRetake.source, 'sample');
+  assert.ok(!('attributes' in sampleRetake) && !('recommendation' in sampleRetake));
+  assert.ok(rejectedSample.dispatch(sampleRetake, { type: 'retry' }));
+  assert.deepEqual(Object.keys(rejectedSample.getSnapshot()).sort(), ['name', 'revision']);
+  assert.equal(rejectedSample.getSnapshot().name, 'consent');
+  console.log('flow: sample provenance remains sample through results/routine/rejection; retry cannot open camera');
 
   // Subscriber reentrancy on transition is safe: it can navigate away before
   // the preview is queued. A runner that navigates cannot publish stale output.
