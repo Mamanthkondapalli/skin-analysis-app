@@ -14,13 +14,21 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      # Deterministic and offline: the product catalog is committed, tests use
-      # synthetic images only, and nothing here touches the network.
+      # Catalog and test photos are deterministic and synthetic; downloading the
+      # pinned toolchain is setup only. The browser smoke blocks external requests.
       - run: npm ci
       - run: npm run typecheck
       - run: npm exec -w app tsc -- --noEmit
       - run: npm test
       - name: Product scan session smoke (synthetic only)
         run: npm run smoke:scan
+      - name: Export production web bundle
+        run: npm run build:web
+        env:
+          EXPO_OFFLINE: 1
+      - name: Install test browser
+        run: npx playwright install --with-deps chromium --only-shell
+      - name: Browser sample journey (synthetic only)
+        run: npm run smoke:web
       - name: Calibration harness smoke run
         run: npx tsx scripts/calibration-report.ts --synthetic

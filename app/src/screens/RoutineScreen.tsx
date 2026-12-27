@@ -5,9 +5,11 @@ import { Card, GhostButton, Screen } from '../components';
 import { color, space, type } from '../theme';
 
 export function RoutineScreen({
+  source,
   recommendation,
   onRestart,
 }: {
+  source: 'camera' | 'sample';
   recommendation: Recommendation;
   onRestart: () => void;
 }) {
@@ -16,7 +18,10 @@ export function RoutineScreen({
   return (
     <Screen style={{ paddingHorizontal: 0 }}>
       <ScrollView contentContainerStyle={{ paddingHorizontal: space.xl, paddingBottom: space.xl }}>
-        <Text style={styles.title}>Your starting routine</Text>
+        <Text style={styles.title}>{source === 'sample' ? 'Synthetic sample routine' : 'Your starting routine'}</Text>
+        {source === 'sample' && (
+          <Text style={styles.body}>Synthetic example — these product suggestions are not personalized to you.</Text>
+        )}
         <Text style={styles.body}>
           Weeks 1–2 are baseline only. The first active arrives in week 3, twice
           a week — ramping up slowly is what makes it stick.

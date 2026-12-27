@@ -78,6 +78,7 @@ export default function App() {
       )}
       {stage.name === 'retake' && (
         <RetakeScreen
+          source={stage.source}
           quality={stage.quality}
           onRetake={() => flow.dispatch(stage, { type: 'retry' })}
           onBack={backToStart}
@@ -85,6 +86,7 @@ export default function App() {
       )}
       {stage.name === 'results' && (
         <ResultsScreen
+          source={stage.source}
           attributes={stage.attributes}
           recommendation={stage.recommendation}
           onNext={() => flow.dispatch(stage, { type: 'next' })}
@@ -92,7 +94,7 @@ export default function App() {
         />
       )}
       {stage.name === 'routine' && (
-        <RoutineScreen recommendation={stage.recommendation} onRestart={backToStart} />
+        <RoutineScreen recommendation={stage.recommendation} source={stage.source} onRestart={backToStart} />
       )}
     </>
   );

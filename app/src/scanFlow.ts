@@ -9,8 +9,8 @@ type StageData =
   | { name: 'capture' }
   | { name: 'processing'; retry: ReturnRoute }
   | (ScanError & { retry: ReturnRoute })
-  | ScanSession
-  | { name: 'routine'; recommendation: Recommendation };
+  | (ScanSession & { source: ScanSource['kind'] })
+  | { name: 'routine'; recommendation: Recommendation; source: ScanSource['kind'] };
 
 export type Stage = StageData & { readonly revision: number };
 
@@ -103,7 +103,9 @@ export function createScanFlow({ run, schedule }: Dependencies) {
     }
     // Even a reentrant injected runner cannot overwrite a newer navigation.
     if (!active || current !== attempt.stage) return;
-    publish(result.name === 'error' ? { ...result, retry: attempt.retry } : result);
+    publish(result.name === 'error'
+      ? { ...result, retry: attempt.retry }
+      : { ...result, source: source.kind });
   };
 
   const callbackFor = (token: object) => () => finish(token);
@@ -155,10 +157,16 @@ export function createScanFlow({ run, schedule }: Dependencies) {
         if (action.type === 'retry') { publish({ name: current.retry }); return true; }
         break;
       case 'retake':
-        if (action.type === 'retry') { publish({ name: 'capture' }); return true; }
+        if (action.type === 'retry') {
+          publish({ name: current.source === 'sample' ? 'consent' : 'capture' });
+          return true;
+        }
         break;
       case 'results':
-        if (action.type === 'next') { publish({ name: 'routine', recommendation: current.recommendation }); return true; }
+        if (action.type === 'next') {
+          publish({ name: 'routine', recommendation: current.recommendation, source: current.source });
+          return true;
+        }
         break;
     }
     return false;

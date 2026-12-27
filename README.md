@@ -12,7 +12,8 @@ Portfolio project. Not published, not commercial, not medical software.
 Most apps in this space stop at the scan. The defensible claims here are architectural:
 
 1. **On-device vision.** Capture, quality gate, landmarks, region crops, and attribute
-   measurement run on the phone. Only a dozen floats + a timestamp ever leave the device.
+   measurement run locally. The app has no scan-upload or persistent history implementation;
+   camera runtimes may create temporary cache files.
 2. **Two-stage split.** The vision layer produces skin *attributes*; a separate knowledge
    layer turns attributes into products. The vision code never names a product, so every
    recommendation traces to a stated, testable reason.
@@ -98,8 +99,31 @@ npm run smoke:scan      # deterministic quality-gate + capture recovery + naviga
 cd app && npx expo start # scan the QR with Expo Go (camera needs a physical device)
 ```
 
-The consent screen offers **"Try a sample scan"** which pushes a synthetic face through
-the identical pipeline — the full flow works in any emulator with no camera.
+The consent screen offers **"Try a sample scan instead"** which pushes a synthetic face through
+the identical pipeline with no camera or personal photo. Results and routine retain the
+sample source and explicitly identify the fixture, not personal measurements or
+recommendations. Even a rejected sample returns to the consent screen without entering
+the camera flow.
+
+### Browser demo (local, no account or camera)
+
+```
+npm run build:web
+npx playwright install chromium --only-shell  # add --with-deps on Linux if necessary
+npm run smoke:web
+```
+
+To explore the production bundle interactively, serve `app/dist` on localhost
+(for example, `python -m http.server 8000 --bind 127.0.0.1 --directory app/dist`)
+and open `http://127.0.0.1:8000`. Choose the synthetic sample.
+The smoke runs the exported Expo app in headless Chromium at desktop and narrow
+viewports: consent, labeled sample results, non-personal sample routine, restart and
+reload. It blocks and reports unexpected HTTP requests during this journey, checks
+that the sample does not request the camera or make uploads, and detects runtime errors. This is a synthetic browser journey, not a real-face,
+camera hardware, privacy audit or medical accuracy test. CI also runs the export
+and browser smoke.
+
+### Shared scan contracts
 The app and offline integration smoke share `app/src/scanSession.ts`: the
 product path checks capture quality **before** computing any concern scores or
 consulting the recommendation catalog. A rejected capture returns only retake

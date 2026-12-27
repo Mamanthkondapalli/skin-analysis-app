@@ -23,6 +23,7 @@ export function PrimaryButton({
 }) {
   return (
     <Pressable
+      accessibilityRole="button"
       onPress={onPress}
       disabled={disabled}
       style={({ pressed }) => [
@@ -38,7 +39,7 @@ export function PrimaryButton({
 
 export function GhostButton({ label, onPress }: { label: string; onPress: () => void }) {
   return (
-    <Pressable onPress={onPress} style={({ pressed }) => [styles.ghost, pressed && { opacity: 0.7 }]}>
+    <Pressable accessibilityRole="button" onPress={onPress} style={({ pressed }) => [styles.ghost, pressed && { opacity: 0.7 }]}>
       <Text style={styles.ghostLabel}>{label}</Text>
     </Pressable>
   );
