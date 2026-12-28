@@ -95,7 +95,7 @@ npm ci
 npm test                 # 61 tests: vision (synthetic-image monotonicity, colour math,
                          # quality gate, σ math) + knowledge (INCI, ranking, conflicts)
 npm run typecheck && npm run typecheck:app
-npm run smoke:scan      # deterministic quality-gate + capture recovery + navigation checks
+npm run smoke:scan      # deterministic quality gate, preview readiness, capture recovery and navigation
 cd app && npx expo start # scan the QR with Expo Go (camera needs a physical device)
 ```
 
@@ -122,6 +122,31 @@ reload. It blocks and reports unexpected HTTP requests during this journey, chec
 that the sample does not request the camera or make uploads, and detects runtime errors. This is a synthetic browser journey, not a real-face,
 camera hardware, privacy audit or medical accuracy test. CI also runs the export
 and browser smoke.
+
+### Camera preview readiness and recovery
+
+Permission alone does not imply that a camera is ready. The app waits for the
+[Expo SDK 57 `onCameraReady` callback](https://docs.expo.dev/versions/v57.0.0/sdk/camera/#oncameraready)
+before enabling Capture or invoking `takePictureAsync`. One capture may be in
+flight per preview. Permission lookup failure still permits an explicit access
+request; denied access can be retried or adjusted in settings, and Back stays
+available. A preview mount error or an app-defined 12-second startup deadline
+returns a recoverable `camera_unavailable` error, without scores or routine.
+Try again creates a fresh preview; a late capture promise after Back, mount
+failure or disposal cannot hand photo bytes into another scan.
+
+`npm run smoke:scan` runs the shared `app/src/cameraPreview.ts` controller with
+injected camera promises/timers: pre-ready and duplicate capture, late ready
+or timeout on a closed preview, failed startup, missing photo, Back and
+unmount during capture, and retry. `npm run smoke:web` additionally exercises
+the **real exported Expo app** at desktop and narrow widths, using a browser
+permission fixture and generated canvas `MediaStream` (not a real camera):
+failed permission query, rejected request, disabled Capture during startup,
+preview mount failure, retry to readiness and Back. Desktop also exercises the
+actual startup deadline. These checks verify the app-side handoff and recovery,
+not native camera behavior, hardware shutdown or physical acquisition timing.
+The deadline does not cancel SDK media acquisition; the app does not claim
+secure erasure of temporary camera cache files or a general privacy guarantee.
 
 ### Shared scan contracts
 The app and offline integration smoke share `app/src/scanSession.ts`: the
