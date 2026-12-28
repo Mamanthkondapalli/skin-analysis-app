@@ -6,7 +6,8 @@ import { Catalog } from '@skin/knowledge';
 import { decodeJpegBase64 } from './decode';
 import { createSampleScan, runScanSession, ScanSession } from './scanSession';
 
-export type ScanErrorCode = 'capture_failed' | 'invalid_capture' | 'scan_failed';
+export type CameraFailureCode = 'camera_unavailable' | 'capture_failed';
+export type ScanErrorCode = CameraFailureCode | 'invalid_capture' | 'scan_failed';
 export type ScanError = { name: 'error'; code: ScanErrorCode };
 export type ScanSource = { kind: 'camera'; base64: string } | { kind: 'sample' };
 
