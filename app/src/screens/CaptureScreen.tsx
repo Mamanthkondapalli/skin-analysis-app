@@ -1,81 +1,121 @@
 import { CameraView, useCameraPermissions } from 'expo-camera';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { GhostButton, PrimaryButton, Screen } from '../components';
 import { color, radius, space, type } from '../theme';
-import { attemptCameraCapture } from '../scanAttempt';
+import { CAMERA_START_TIMEOUT_MS, createCameraPreview } from '../cameraPreview';
+import type { CameraFailureCode } from '../scanAttempt';
 
-export function CaptureScreen({
-  onCaptured,
-  onCaptureFailed,
-  onBack,
-}: {
+type Props = {
   onCaptured: (base64: string) => void;
-  onCaptureFailed: () => void;
+  onCaptureFailed: (code: CameraFailureCode) => void;
   onBack: () => void;
-}) {
-  const [permission, requestPermission] = useCameraPermissions();
-  const camera = useRef<CameraView>(null);
-  const [busy, setBusy] = useState(false);
-  const capturing = useRef(false);
+};
+
+export function CaptureScreen(props: Props) {
+  // Query explicitly so an unsupported/failed permissions API is recoverable.
+  const [permission, requestPermission, getPermission] = useCameraPermissions({ get: false });
+  const [checkFailed, setCheckFailed] = useState(false);
+  const [requesting, setRequesting] = useState(false);
+  const [requestFailed, setRequestFailed] = useState(false);
+  const pending = useRef(false);
   const active = useRef(true);
   useEffect(() => {
     active.current = true;
-    return () => { active.current = false; };
-  }, []);
+    let current = true;
+    void getPermission().catch(() => {
+      if (current && active.current) setCheckFailed(true);
+    });
+    return () => { current = false; active.current = false; };
+  }, [getPermission]);
   const goBack = () => {
     if (!active.current) return;
     active.current = false;
-    onBack();
+    props.onBack();
+  };
+  const request = async () => {
+    if (!active.current || pending.current || (permission ? !permission.canAskAgain : !checkFailed)) return;
+    pending.current = true;
+    setRequesting(true);
+    setRequestFailed(false);
+    try {
+      await requestPermission();
+    } catch {
+      if (active.current) setRequestFailed(true);
+    } finally {
+      pending.current = false;
+      if (active.current) setRequesting(false);
+    }
   };
 
   if (!permission?.granted) {
+    const blocked = permission !== null && !permission.canAskAgain;
     return (
       <Screen>
-        <Text style={styles.title}>Camera access</Text>
+        <Text style={styles.title} accessibilityRole="header">Camera access</Text>
         <Text style={styles.body}>
           The scan needs the front camera. Nothing is uploaded — analysis runs
           on this device.
         </Text>
+        <Text style={styles.status} accessibilityLiveRegion="polite">
+          {requestFailed ? 'Camera access could not be requested. Try again.' : !permission
+            ? checkFailed ? 'Camera access could not be checked. You can request it directly.' : 'Checking camera access…'
+            : blocked
+              ? 'Camera access is blocked. Enable it in your device or browser settings, then return to the scan.'
+              : permission.status === 'denied'
+                ? 'Camera access was denied. Try again or check your settings.'
+                : 'Allow camera access to start the preview.'}
+        </Text>
         <View style={{ flex: 1 }} />
-        <PrimaryButton label="Allow camera" onPress={requestPermission} />
+        {!blocked && <PrimaryButton label={requesting ? 'Requesting access…' : 'Allow camera'} onPress={request}
+          disabled={(!permission && !checkFailed) || requesting} />}
         <View style={{ height: space.m }} />
         <GhostButton label="Back" onPress={goBack} />
       </Screen>
     );
   }
 
-  const capture = async () => {
-    if (!active.current || capturing.current || !camera.current) return;
-    const device = camera.current;
-    capturing.current = true;
-    setBusy(true);
-    const result = await attemptCameraCapture(
-      () => device.takePictureAsync({ base64: true, quality: 0.5 }),
-    );
-    // A camera promise may resolve after Back or unmount. Never reopen the
-    // scan from a discarded capture, and avoid touching unmounted state.
-    if (!active.current) return;
-    active.current = false; // one capture handoff per mounted screen
-    capturing.current = false;
-    setBusy(false);
-    if (result.name === 'captured') onCaptured(result.base64);
-    else onCaptureFailed();
-  };
+  // Permission and preview have separate lifetimes: the controller is
+  // disposed whenever the preview itself disappears, not just on screen Back.
+  return <CameraPreview {...props} onBack={goBack} />;
+}
+
+function CameraPreview({ onCaptured, onCaptureFailed, onBack }: Props) {
+  const camera = useRef<CameraView>(null);
+  const [preview] = useState(() => createCameraPreview({
+    takePicture: () => camera.current?.takePictureAsync({ base64: true, quality: 0.5 }) ?? Promise.resolve(undefined),
+    scheduleStartupTimeout: (callback) => {
+      const timer = setTimeout(callback, CAMERA_START_TIMEOUT_MS);
+      return () => clearTimeout(timer);
+    },
+    onCaptured,
+    onFailed: onCaptureFailed,
+    onBack,
+  }));
+  const phase = useSyncExternalStore(preview.subscribe, preview.getSnapshot, preview.getSnapshot);
+  useEffect(() => {
+    preview.start();
+    return () => preview.dispose();
+  }, [preview]);
 
   return (
     <Screen style={{ paddingHorizontal: 0, paddingTop: 0 }}>
       <View style={styles.cameraWrap}>
-        <CameraView ref={camera} style={StyleSheet.absoluteFill} facing="front" />
+        <CameraView ref={camera} style={StyleSheet.absoluteFill} facing="front"
+          onCameraReady={preview.onCameraReady} onMountError={preview.onMountError} />
         <View pointerEvents="none" style={styles.ovalOverlay} />
         <Text style={styles.hint}>
           Fill the oval, face the camera straight on, even light
         </Text>
       </View>
       <View style={styles.controls}>
-        <PrimaryButton label={busy ? 'Capturing…' : 'Capture'} onPress={capture} disabled={busy} />
+        <Text style={styles.status} accessibilityLiveRegion="polite">
+          {phase === 'starting' ? 'Waiting for camera preview…' : phase === 'ready' ? 'Camera preview ready' : 'Finishing capture…'}
+        </Text>
+        <PrimaryButton label={phase === 'starting' ? 'Starting camera…' : phase === 'ready' ? 'Capture' : 'Capturing…'}
+          onPress={preview.capture} disabled={phase !== 'ready'} />
         <View style={{ height: space.m }} />
-        <GhostButton label="Back" onPress={goBack} />
+        <GhostButton label="Back" onPress={preview.back} />
       </View>
     </Screen>
   );
@@ -84,6 +124,7 @@ export function CaptureScreen({
 const styles = StyleSheet.create({
   title: { ...type.title, color: color.textPrimary, marginBottom: space.m },
   body: { ...type.body, color: color.textSecondary },
+  status: { ...type.caption, color: color.textSecondary, marginBottom: space.m },
   cameraWrap: { flex: 1, overflow: 'hidden' },
   ovalOverlay: {
     position: 'absolute',

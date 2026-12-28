@@ -8,6 +8,7 @@ import { createSampleScan, runScanSession } from '../app/src/scanSession';
 import { attemptCameraCapture, runScanAttempt, type ScanSource } from '../app/src/scanAttempt';
 
 import { createScanFlow } from '../app/src/scanFlow';
+import { createCameraPreview, type PreviewPhase } from '../app/src/cameraPreview';
 
 const catalog = catalogJson as unknown as Catalog;
 const ctx = { deviceModel: 'smoke', flashOn: false, timeOfDayHour: 12 };
@@ -104,7 +105,106 @@ async function verifyRecovery() {
   assert.ok(dark.quality.issues.some((issue) => issue.code === 'too_dark'));
   assert.ok(!('attributes' in dark) && !('recommendation' in dark));
   console.log('RECOVERY SMOKE PASS: camera reject/missing/empty, decode errors, scan failure, sample/valid JPEG and quality retake');
+  await verifyCameraPreview(jpegBase64);
   verifyFlow(jpegBase64, encoded(syntheticFace({ skin: [30, 30, 30], texture: 0.4 })));
+}
+
+// Use the exact preview controller consumed by CaptureScreen. Force canceled
+// timers and late camera promises, without depending on wall-clock timing.
+async function verifyCameraPreview(base64: string) {
+  type Photo = { base64: string } | undefined;
+  const fixture = () => {
+    const queue: Array<{ callback: () => void; cancelled: boolean }> = [];
+    const camera: Array<{ resolve: (photo: Photo) => void; reject: (error: Error) => void }> = [];
+    const outcomes: unknown[] = [];
+    const phases: PreviewPhase[] = [];
+    const preview = createCameraPreview({
+      takePicture: () => new Promise<Photo>((resolve, reject) => camera.push({ resolve, reject })),
+      scheduleStartupTimeout: callback => {
+        const timer = { callback, cancelled: false };
+        queue.push(timer);
+        return () => { timer.cancelled = true; };
+      },
+      onCaptured: photo => outcomes.push({ name: 'captured', base64: photo }),
+      onFailed: code => outcomes.push({ name: 'error', code }),
+      onBack: () => outcomes.push({ name: 'back' }),
+    });
+    preview.subscribe(() => phases.push(preview.getSnapshot()));
+    preview.start();
+    return { preview, queue, camera, outcomes, phases };
+  };
+  const good = fixture();
+  good.preview.start();
+  await good.preview.capture(); // ref/permission is not proof of readiness
+  assert.equal(good.queue.length, 1);
+  assert.equal(good.camera.length, 0);
+  good.preview.onCameraReady();
+  good.preview.onCameraReady();
+  assert.ok(good.queue[0].cancelled);
+  good.queue[0].callback(); // cancellation does not guarantee no callback
+  assert.equal(good.preview.getSnapshot(), 'ready');
+  const accepted = good.preview.capture();
+  await good.preview.capture();
+  assert.equal(good.camera.length, 1);
+  good.camera[0].resolve({ base64 });
+  await accepted;
+  good.preview.onMountError();
+  good.preview.onCameraReady();
+  good.preview.back();
+  assert.deepEqual(good.outcomes, [{ name: 'captured', base64 }]);
+  assert.deepEqual(good.phases, ['ready', 'capturing', 'closed']);
+
+  for (const signal of ['mount-error', 'timeout'] as const) {
+    const bad = fixture();
+    if (signal === 'mount-error') bad.preview.onMountError();
+    else bad.queue[0].callback();
+    bad.preview.onCameraReady();
+    bad.preview.onMountError();
+    bad.queue[0].callback();
+    await bad.preview.capture();
+    assert.equal(bad.camera.length, 0);
+    assert.deepEqual(bad.outcomes, [{ name: 'error', code: 'camera_unavailable' }]);
+    assert.equal(bad.preview.getSnapshot(), 'closed');
+  }
+  const early = fixture();
+  early.preview.back();
+  early.preview.onCameraReady();
+  early.queue[0].callback();
+  await early.preview.capture();
+  assert.equal(early.camera.length, 0);
+  assert.deepEqual(early.outcomes, [{ name: 'back' }]);
+
+  for (const signal of ['back', 'mount-error', 'unmount'] as const) {
+    const late = fixture();
+    late.preview.onCameraReady();
+    const pending = late.preview.capture();
+    if (signal === 'back') late.preview.back();
+    else if (signal === 'mount-error') late.preview.onMountError();
+    else {
+      late.preview.dispose();
+      late.preview.start();
+      late.queue[0].callback(); // a prior lifecycle's timer cannot fail the new one
+      late.preview.onCameraReady();
+    }
+    late.camera[0].resolve({ base64 });
+    await pending;
+    assert.deepEqual(late.outcomes, signal === 'back' ? [{ name: 'back' }] : signal === 'mount-error'
+      ? [{ name: 'error', code: 'camera_unavailable' }] : []);
+    if (signal === 'unmount') {
+      assert.equal(late.preview.getSnapshot(), 'ready');
+      const fresh = late.preview.capture();
+      late.camera[1].reject(new Error('private camera failure'));
+      await fresh;
+      assert.deepEqual(late.outcomes, [{ name: 'error', code: 'capture_failed' }]);
+    }
+  }
+  const absent = fixture();
+  absent.preview.onCameraReady();
+  const noPhoto = absent.preview.capture();
+  absent.camera[0].resolve(undefined);
+  await noPhoto;
+  assert.deepEqual(absent.outcomes, [{ name: 'error', code: 'capture_failed' }]);
+  console.log('PREVIEW SMOKE PASS: pre-ready/duplicate capture blocked, startup error/timeout, Back/unmount suppress late photo, fresh retry');
 }
 
 // Same state controller as App.tsx, with an intentionally adversarial scheduler.
@@ -191,7 +291,14 @@ function verifyFlow(goodJpeg: string, darkJpeg: string) {
   assert.equal(snapshot().name, 'consent');
   console.log('flow: results discard removes session data; stale result actions cannot advance a new scan');
 
-  const capture3 = launch();
+  const unavailable = launch();
+  assert.ok(flow.dispatch(unavailable, { type: 'capture_failed', code: 'camera_unavailable' }));
+  const previewError = snapshot();
+  assert.equal(previewError.name, 'error');
+  assert.equal(previewError.name === 'error' && previewError.code, 'camera_unavailable');
+  assert.ok(flow.dispatch(previewError, { type: 'retry' }));
+  const capture3 = snapshot();
+  assert.equal(capture3.name, 'capture');
   assert.ok(flow.dispatch(capture3, { type: 'capture_failed' }));
   const acquisitionError = snapshot();
   assert.equal(acquisitionError.name, 'error');

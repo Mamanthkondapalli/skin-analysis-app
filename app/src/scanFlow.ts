@@ -1,5 +1,5 @@
 import type { Recommendation } from '@skin/knowledge';
-import type { ScanError, ScanSource } from './scanAttempt';
+import type { CameraFailureCode, ScanError, ScanSource } from './scanAttempt';
 import type { ScanSession } from './scanSession';
 
 type ReturnRoute = 'capture' | 'consent';
@@ -18,7 +18,7 @@ export type FlowAction =
   | { type: 'agree' }
   | { type: 'demo' }
   | { type: 'captured'; base64: string }
-  | { type: 'capture_failed' }
+  | { type: 'capture_failed'; code?: CameraFailureCode }
   | { type: 'back' }
   | { type: 'retry' }
   | { type: 'next' };
@@ -149,7 +149,7 @@ export function createScanFlow({ run, schedule }: Dependencies) {
       case 'capture':
         if (action.type === 'captured') { start({ kind: 'camera', base64: action.base64 }); return true; }
         if (action.type === 'capture_failed') {
-          publish({ name: 'error', code: 'capture_failed', retry: 'capture' });
+          publish({ name: 'error', code: action.code ?? 'capture_failed', retry: 'capture' });
           return true;
         }
         break;

@@ -17,6 +17,7 @@ export function ProcessingScreen() {
 }
 
 const recoveryMessage: Record<ScanErrorCode, string> = {
+  camera_unavailable: 'The camera preview could not start. Check camera access and try again.',
   capture_failed: 'The camera did not return a usable photo.',
   invalid_capture: 'The captured image could not be read.',
   scan_failed: 'The scan did not finish successfully.',

@@ -28,7 +28,7 @@ jobs:
           EXPO_OFFLINE: 1
       - name: Install test browser
         run: npx playwright install --with-deps chromium --only-shell
-      - name: Browser sample journey (synthetic only)
+      - name: Browser sample and preview recovery (synthetic only)
         run: npm run smoke:web
       - name: Calibration harness smoke run
         run: npx tsx scripts/calibration-report.ts --synthetic

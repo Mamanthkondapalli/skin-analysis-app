@@ -43,6 +43,8 @@ const origin = `http://127.0.0.1:${server.address().port}`;
 let browser;
 try {
   browser = await chromium.launch({
+    // Synthetic device only: never open a real camera in automated tests.
+    args: ['--use-fake-device-for-media-stream'],
     // Optional local system browser; CI uses Playwright's pinned headless shell.
     ...(process.env.CHROMIUM_EXECUTABLE_PATH ? { executablePath: process.env.CHROMIUM_EXECUTABLE_PATH } : {}),
   });
@@ -67,10 +69,30 @@ try {
       });
       await page.addInitScript(() => {
         window.cameraRequests = 0;
+        window.cameraMode = 'deny';
+        window.failCameraQuery = false;
+        const query = navigator.permissions.query.bind(navigator.permissions);
+        navigator.permissions.query = async descriptor => {
+          if (descriptor.name === 'camera' && window.failCameraQuery) throw new Error('Fixture permission query failed');
+          return query(descriptor);
+        };
         if (navigator.mediaDevices) {
           navigator.mediaDevices.getUserMedia = async () => {
             window.cameraRequests++;
-            throw new Error('Camera must not be requested by the synthetic sample');
+            const mode = window.cameraMode;
+            if (mode === 'deny') throw new DOMException('Fixture rejected access', 'NotAllowedError');
+            // Release explicitly after asserting the actual app's waiting UI.
+            await new Promise(resolve => { window.releaseCamera = resolve; });
+            if (mode === 'mount-error') throw new DOMException('Fixture preview failed', 'NotReadableError');
+            // Real browser MediaStream carrying only a generated canvas frame.
+            // This works in headless CI without a device or fixture photo.
+            const canvas = document.createElement('canvas');
+            canvas.width = 320;
+            canvas.height = 240;
+            const ctx = canvas.getContext('2d');
+            ctx.fillStyle = '#7e8799';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            return canvas.captureStream(10);
           };
         }
       });
@@ -113,6 +135,64 @@ try {
       assert.equal(await page.evaluate(() => window.cameraRequests), 0);
       assert.deepEqual(unexpected, []);
       console.log(`WEB SAMPLE PASS: ${viewport.width}×${viewport.height}, labeled results/routine, restart/reload, no camera or unexpected requests`);
+
+      // A failed status lookup still allows an explicit request; its rejection
+      // remains recoverable and opens no preview.
+      await page.evaluate(() => { window.failCameraQuery = true; });
+      await button('I agree — start scan').click();
+      await visible('Camera access');
+      await visible('Camera access could not be checked. You can request it directly.');
+      await button('Allow camera').click();
+      await visible('Camera access was denied. Try again or check your settings.');
+      assert.equal(await page.evaluate(() => window.cameraRequests), 1);
+      await hidden('Waiting for camera preview…');
+      await button('Back').click();
+      await button('Try a sample scan instead').waitFor();
+
+      // Grant Chromium permission, but make actual Expo preview acquisition
+      // fail after a held getUserMedia promise. No real device or image used.
+      await context.grantPermissions(['camera'], { origin });
+      await page.evaluate(() => { window.failCameraQuery = false; window.cameraMode = 'mount-error'; window.releaseCamera = undefined; });
+      await button('I agree — start scan').click();
+      await visible('Waiting for camera preview…');
+      assert.equal(await button('Starting camera…').isDisabled(), true);
+      await page.waitForFunction(() => typeof window.releaseCamera === 'function');
+      // Verify the bounded real startup timeout once at desktop size. The
+      // stalled synthetic request is rejected only after the timeout wins.
+      if (viewport.width === 1280) {
+        await visible("Scan couldn't finish");
+        await visible('The camera preview could not start. Check camera access and try again.');
+        await page.evaluate(() => { window.releaseCamera(); window.releaseCamera = undefined; });
+        await button('Try again').click();
+        await visible('Waiting for camera preview…');
+        assert.equal(await button('Starting camera…').isDisabled(), true);
+        await page.waitForFunction(() => typeof window.releaseCamera === 'function');
+        console.log('WEB CAMERA TIMEOUT PASS: stalled preview returns recoverable error');
+      }
+      await page.evaluate(() => window.releaseCamera());
+      await visible("Scan couldn't finish");
+      await visible('The camera preview could not start. Check camera access and try again.');
+      await visible('No scores or recommendations are available for this attempt.');
+      await hidden('Your skin today');
+      await checkWidth();
+
+      // Retrying creates a new preview, still disabled until Expo's ready event.
+      await page.evaluate(() => { window.cameraMode = 'ready'; window.releaseCamera = undefined; });
+      await button('Try again').click();
+      await visible('Waiting for camera preview…');
+      assert.equal(await button('Starting camera…').isDisabled(), true);
+      await page.waitForFunction(() => typeof window.releaseCamera === 'function');
+      await page.evaluate(() => window.releaseCamera());
+      await visible('Camera preview ready');
+      assert.equal(await button('Capture').isEnabled(), true);
+      await checkWidth();
+      // Back is available from a ready preview, returning to the consent page.
+      await button('Back').click();
+      await button('Try a sample scan instead').waitFor();
+      await hidden('Camera preview ready');
+      assert.deepEqual(unexpected, []);
+      console.log(`WEB CAMERA PASS: ${viewport.width}×${viewport.height}, failed lookup/rejected access, disabled startup, preview error, synthetic-stream retry ready, Back`);
+
     } finally {
       await context.close();
     }
