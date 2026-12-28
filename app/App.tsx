@@ -64,7 +64,7 @@ export default function App() {
         <CaptureScreen
           key={stage.revision}
           onCaptured={(base64) => flow.dispatch(stage, { type: 'captured', base64 })}
-          onCaptureFailed={() => flow.dispatch(stage, { type: 'capture_failed' })}
+          onCaptureFailed={(code) => flow.dispatch(stage, { type: 'capture_failed', code })}
           onBack={backToStart}
         />
       )}
