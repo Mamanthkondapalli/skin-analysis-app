@@ -1,9 +1,10 @@
 import * as jpeg from 'jpeg-js';
 import { RawImage } from '@skin/vision';
 
-/** Decode a base64 JPEG into RGBA and downscale so max side ≤ maxSide. */
+/** Decode native raw base64 or an Expo web JPEG data URL into bounded RGBA. */
 export function decodeJpegBase64(base64: string, maxSide = 512): RawImage {
   const bytes = base64ToBytes(base64);
+  if (bytes[0] !== 0xff || bytes[1] !== 0xd8) throw new Error('Expected JPEG data');
   const decoded = jpeg.decode(bytes, { useTArray: true, maxMemoryUsageInMB: 256 });
   const img: RawImage = {
     width: decoded.width,
@@ -51,7 +52,17 @@ export function downscale(img: RawImage, scale: number): RawImage {
 
 function base64ToBytes(b64: string): Uint8Array {
   const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
-  const clean = b64.replace(/[^A-Za-z0-9+/]/g, '');
+  // Expo web returns the full data URL, unlike the raw native payload.
+  // Remove only the known JPEG header and base64 whitespace; never strip
+  // arbitrary punctuation or silently decode a different media type.
+  const payload = b64.trim().replace(/^data:image\/jpeg;base64,/i, '');
+  const encoded = payload.replace(/[ \t\r\n]/g, '');
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(encoded) ||
+      encoded.includes('=') && encoded.length % 4 !== 0) {
+    throw new Error('Invalid JPEG base64');
+  }
+  const clean = encoded.replace(/=+$/, '');
+  if (clean.length % 4 === 1) throw new Error('Invalid JPEG base64 length');
   const len = Math.floor((clean.length * 3) / 4);
   const out = new Uint8Array(len);
   let o = 0;
