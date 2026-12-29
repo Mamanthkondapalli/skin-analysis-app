@@ -96,6 +96,23 @@ async function verifyRecovery() {
   assert.deepEqual(camera, { name: 'captured', base64: jpegBase64 });
   const accepted = runScanAttempt({ kind: 'camera', base64: jpegBase64 }, ctx, timestamp, catalog);
   assert.equal(accepted.name, 'results', 'decoded synthetic sample should reach results');
+  // Browser capture is a JPEG data URL, not a raw native base64 payload.
+  const webJpeg = `data:image/jpeg;base64,${jpegBase64}`;
+  assert.deepEqual(runScanAttempt({ kind: 'camera', base64: webJpeg }, ctx, timestamp, catalog), accepted);
+  assert.deepEqual(runScanAttempt({ kind: 'camera', base64: jpegBase64.replace(/=+$/, '') }, ctx, timestamp, catalog), accepted);
+  assert.deepEqual(runScanAttempt({ kind: 'camera', base64: jpegBase64.replace(/.{76}/g, '$&\n') }, ctx, timestamp, catalog), accepted);
+  for (const base64 of [
+    `data:image/png;base64,${jpegBase64}`,
+    `data:image/jpeg,${jpegBase64}`,
+    `data:image/jpeg;base64,${Buffer.from('not jpeg').toString('base64')}`,
+    'data:image/jpeg;base64,',
+    `${jpegBase64.slice(0, 8)}!${jpegBase64.slice(8)}`,
+    'A', 'AA===', 'AA=A',
+  ]) {
+    assert.deepEqual(runScanAttempt({ kind: 'camera', base64 }, ctx, timestamp, inaccessibleCatalog),
+      { name: 'error', code: 'invalid_capture' });
+  }
+  console.log('JPEG FORMAT SMOKE PASS: native raw and web data URL match, malformed and incompatible payloads rejected');
 
   const dark = runScanAttempt(
     { kind: 'camera', base64: encoded(syntheticFace({ skin: [30, 30, 30], texture: 0.4 })) },

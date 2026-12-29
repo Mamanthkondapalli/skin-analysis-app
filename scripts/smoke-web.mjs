@@ -90,9 +90,28 @@ try {
             canvas.width = 320;
             canvas.height = 240;
             const ctx = canvas.getContext('2d');
-            ctx.fillStyle = '#7e8799';
-            ctx.fillRect(0, 0, canvas.width, canvas.height);
-            return canvas.captureStream(10);
+            const paint = () => {
+              if (mode === 'textured') {
+                // High contrast, neutral geometric pattern: no face or photo.
+                for (let y = 0; y < canvas.height; y += 4) {
+                  for (let x = 0; x < canvas.width; x += 4) {
+                    ctx.fillStyle = ((x + y) / 4) % 2 ? '#737373' : '#a5a5a5';
+                    ctx.fillRect(x, y, 4, 4);
+                  }
+                }
+              } else {
+                ctx.fillStyle = mode === 'dark' ? '#202020' : mode === 'bright' ? '#f8f8f8' : '#7e8799';
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+              }
+            };
+            paint();
+            const stream = canvas.captureStream(10);
+            const track = stream.getVideoTracks()[0];
+            const timer = setInterval(() => {
+              if (track.readyState === 'ended') clearInterval(timer);
+              else paint();
+            }, 100);
+            return stream;
           };
         }
       });
@@ -192,6 +211,62 @@ try {
       await hidden('Camera preview ready');
       assert.deepEqual(unexpected, []);
       console.log(`WEB CAMERA PASS: ${viewport.width}×${viewport.height}, failed lookup/rejected access, disabled startup, preview error, synthetic-stream retry ready, Back`);
+
+      // Actual Expo shutter, JPEG encode/decode and shared CV quality gate.
+      // Only the synthetic media acquisition is replaced: not takePictureAsync,
+      // canvas encoding, decoder, inference or app routing.
+      const capture = async (mode, action) => {
+        const before = await page.evaluate(() => window.cameraRequests);
+        await page.evaluate(mode => {
+          window.cameraMode = mode;
+          window.releaseCamera = undefined;
+        }, mode);
+        await button(action).click();
+        await visible('Waiting for camera preview…');
+        assert.equal(await button('Starting camera…').isDisabled(), true);
+        await page.waitForFunction(() => typeof window.releaseCamera === 'function');
+        await page.evaluate(() => window.releaseCamera());
+        await visible('Camera preview ready');
+        await page.waitForFunction(() => [...document.querySelectorAll('video')].some(video =>
+          video.videoWidth === 320 && video.videoHeight === 240 && video.readyState === video.HAVE_ENOUGH_DATA));
+        assert.equal(await page.evaluate(() => window.cameraRequests), before + 1);
+        await button('Capture').click();
+      };
+      const expectRetake = async message => {
+        await visible('Not measurable yet');
+        await visible(message);
+        await visible('Nothing was scored from that capture — measuring through these issues would produce numbers that look precise but mean nothing.');
+        await hidden('Your skin today');
+        await hidden('Oiliness');
+        await hidden('Your starting routine');
+        assert.equal(await button('See your routine').count(), 0);
+        await checkWidth();
+      };
+      const darkMessage = 'Move to better lighting — the image is too dark to measure.';
+      await capture('dark', 'I agree — start scan');
+      await expectRetake(darkMessage);
+      await capture('bright', 'Retake');
+      await expectRetake('The image is overexposed. Step away from direct light.');
+      await capture('textured', 'Retake');
+      await visible('Your skin today');
+      await visible('Oiliness');
+      await hidden('Not measurable yet');
+      await hidden('Synthetic sample results');
+      await checkWidth();
+      await button('See your routine').click();
+      await visible('Your starting routine');
+      await visible('Morning');
+      await visible('Evening');
+      await checkWidth();
+      await button('Start over').click();
+      await button('Try a sample scan instead').waitFor();
+      await capture('dark', 'I agree — start scan');
+      await expectRetake(darkMessage);
+      await button('Back to start').click();
+      await button('Try a sample scan instead').waitFor();
+      assert.deepEqual(unexpected, []);
+      console.log(`WEB CAPTURE PASS: ${viewport.width}×${viewport.height}, actual shutter/encode/decode, dark and bright retake, textured pattern accepted, no stale results`);
+
 
     } finally {
       await context.close();
