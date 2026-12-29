@@ -1,6 +1,6 @@
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { Platform, StyleSheet, Text, View } from 'react-native';
 import { GhostButton, PrimaryButton, Screen } from '../components';
 import { color, radius, space, type } from '../theme';
 import { CAMERA_START_TIMEOUT_MS, createCameraPreview } from '../cameraPreview';
@@ -83,7 +83,12 @@ export function CaptureScreen(props: Props) {
 function CameraPreview({ onCaptured, onCaptureFailed, onBack }: Props) {
   const camera = useRef<CameraView>(null);
   const [preview] = useState(() => createCameraPreview({
-    takePicture: () => camera.current?.takePictureAsync({ base64: true, quality: 0.5 }) ?? Promise.resolve(undefined),
+    takePicture: () => camera.current?.takePictureAsync({
+      base64: true, quality: 0.5,
+      // Expo web defaults to PNG; the shared pipeline decodes JPEG only.
+      // imageType is web-specific, leaving native capture options unchanged.
+      ...(Platform.OS === 'web' ? { imageType: 'jpg' as const } : {}),
+    }) ?? Promise.resolve(undefined),
     scheduleStartupTimeout: (callback) => {
       const timer = setTimeout(callback, CAMERA_START_TIMEOUT_MS);
       return () => clearTimeout(timer);

@@ -148,6 +148,28 @@ not native camera behavior, hardware shutdown or physical acquisition timing.
 The deadline does not cancel SDK media acquisition; the app does not claim
 secure erasure of temporary camera cache files or a general privacy guarantee.
 
+### Browser shutter and JPEG format contract
+
+Expo web capture defaults to PNG and returns a full data URL, whereas the
+vision pipeline decodes JPEG. The app explicitly requests JPEG on web and
+accepts the exact JPEG data-URL envelope as well as native raw base64 JPEG.
+It rejects malformed base64, other media types and non-JPEG bytes with the
+existing recoverable capture-read error; native camera options are unchanged.
+
+The scan smoke verifies equivalent results for raw and wrapped synthetic JPEGs
+and rejects malformed or incompatible payloads before scoring. The browser
+smoke drives the actual Capture button in the exported Expo app at desktop and
+narrow sizes, using generated dark, bright and textured geometric canvas
+streams. Dark and bright captures reach quality-guided Retake with no scores
+or routine; an accepted textured pattern reaches results and routine, then
+another dark capture after restart returns to Retake without stale results.
+The test substitutes only synthetic media acquisition, not Expo's shutter,
+image encoder, the decoder, scoring or navigation. The pattern is not a face:
+acceptance checks the software quality thresholds and handoff, not face
+detection, skin measurement, camera hardware or clinical accuracy. No test
+uses personal photos or uploads images.
+
+
 ### Shared scan contracts
 The app and offline integration smoke share `app/src/scanSession.ts`: the
 product path checks capture quality **before** computing any concern scores or
