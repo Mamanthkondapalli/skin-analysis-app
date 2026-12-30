@@ -6,7 +6,8 @@ import { dirname, extname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 
-const dist = resolve(dirname(fileURLToPath(import.meta.url)), '../app/dist');
+const captureFault = process.argv[2] === '--capture-fault';
+const dist = captureFault ? resolve(process.argv[3]) : resolve(dirname(fileURLToPath(import.meta.url)), '../app/dist');
 await stat(resolve(dist, 'index.html'));
 const contentTypes = {
   '.html': 'text/html; charset=utf-8',
@@ -126,6 +127,90 @@ try {
       await page.goto(origin);
       await button('Try a sample scan instead').waitFor();
       await checkWidth();
+
+      if (captureFault) {
+        // The throwaway fixture wraps the actual Expo camera response after
+        // encoding. No fault hook is included in the normal production export.
+        await context.grantPermissions(['camera'], { origin });
+        await page.evaluate(() => {
+          window.cameraMode = 'textured';
+          window.captureFault.hold = true;
+          window.releaseCamera = undefined;
+        });
+        await button('I agree — start scan').click();
+        await visible('Waiting for camera preview…');
+        await page.waitForFunction(() => typeof window.releaseCamera === 'function');
+        await page.evaluate(() => window.releaseCamera());
+        await visible('Camera preview ready');
+        await page.waitForFunction(() => [...document.querySelectorAll('video')].some(video =>
+          video.videoWidth === 320 && video.videoHeight === 240 && video.readyState === video.HAVE_ENOUGH_DATA));
+        await button('Capture').click();
+        await visible('Finishing capture…');
+        assert.equal(await button('Capturing…').isDisabled(), true);
+        await page.waitForFunction(() => typeof window.captureFault.release === 'function');
+        await visible("Scan couldn't finish");
+        await visible('The camera took too long to return a photo. Try again when the previous capture finishes, or return to start. If it never responds, close and reopen the app or reload the web page.');
+        await visible('No scores or recommendations are available for this attempt.');
+        await hidden('Your skin today');
+        await hidden('Your starting routine');
+        await hidden('Oiliness');
+        await checkWidth();
+        const requests = await page.evaluate(() => window.cameraRequests);
+        assert.equal(await page.evaluate(() => window.captureFault.calls), 1);
+        await button('Try again').click();
+        await visible('Waiting for previous capture');
+        assert.equal(await button('Capture').count(), 0);
+        assert.equal(await page.evaluate(() => window.cameraRequests), requests);
+        assert.equal(await page.evaluate(() => window.captureFault.calls), 1);
+        assert.equal(await page.locator('video').count(), 0);
+        await checkWidth();
+
+        if (viewport.width === 390) {
+          // Navigate away while the old capture hangs. A late rejection
+          // must neither reopen the camera nor replace sample results.
+          await button('Back').click();
+          await button('Try a sample scan instead').click();
+          await visible('Synthetic sample results');
+          await page.evaluate(() => { window.captureFault.release(true); });
+          await visible('Synthetic sample results');
+          await hidden('Your skin today');
+          await button('See sample routine').click();
+          await visible('Synthetic sample routine');
+          await button('Start over').click();
+          await page.evaluate(() => {
+            window.cameraMode = 'dark'; window.releaseCamera = undefined;
+            window.captureFault.hold = false;
+          });
+          await button('I agree — start scan').click();
+        } else {
+          // A late success is discarded. Once it settles, the pending
+          // retry may start a fresh preview, but never hand off old bytes.
+          await page.evaluate(() => {
+            window.cameraMode = 'dark'; window.releaseCamera = undefined;
+            window.captureFault.hold = false;
+            window.captureFault.release(false);
+          });
+        }
+        await visible('Waiting for camera preview…');
+        await page.waitForFunction(() => typeof window.releaseCamera === 'function');
+        await hidden('Your skin today');
+        assert.equal(await page.evaluate(() => window.captureFault.calls), 1);
+        await page.evaluate(() => window.releaseCamera());
+        await visible('Camera preview ready');
+        await page.waitForFunction(() => [...document.querySelectorAll('video')].some(video =>
+          video.videoWidth === 320 && video.videoHeight === 240 && video.readyState === video.HAVE_ENOUGH_DATA));
+        await button('Capture').click();
+        await visible('Not measurable yet');
+        await visible('Move to better lighting — the image is too dark to measure.');
+        await hidden('Your skin today');
+        await hidden('Your starting routine');
+        assert.equal(await page.evaluate(() => window.captureFault.calls), 2);
+        await checkWidth();
+        assert.deepEqual(unexpected, []);
+        console.log(`WEB CAPTURE DEADLINE PASS: ${viewport.width}×${viewport.height}, SDK response held, no overlapping capture or camera mount, ${viewport.width === 390 ? 'late rejection after Back/sample' : 'late success after retry'} ignored, fresh dark capture retake`);
+        continue;
+      }
+
       await button('Try a sample scan instead').click();
       await visible('Synthetic sample results');
       await visible('Synthetic example — not measurements of your skin.');

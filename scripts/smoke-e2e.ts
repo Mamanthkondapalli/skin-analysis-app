@@ -8,7 +8,7 @@ import { createSampleScan, runScanSession } from '../app/src/scanSession';
 import { attemptCameraCapture, runScanAttempt, type ScanSource } from '../app/src/scanAttempt';
 
 import { createScanFlow } from '../app/src/scanFlow';
-import { createCameraPreview, type PreviewPhase } from '../app/src/cameraPreview';
+import { createCameraPreview, createCaptureGate, type PreviewPhase } from '../app/src/cameraPreview';
 
 const catalog = catalogJson as unknown as Catalog;
 const ctx = { deviceModel: 'smoke', flashOn: false, timeOfDayHour: 12 };
@@ -130,13 +130,21 @@ async function verifyRecovery() {
 // timers and late camera promises, without depending on wall-clock timing.
 async function verifyCameraPreview(base64: string) {
   type Photo = { base64: string } | undefined;
-  const fixture = () => {
+  const fixture = (gate = createCaptureGate(), synchronousDeadline = false) => {
     const queue: Array<{ callback: () => void; cancelled: boolean }> = [];
+    const deadlines: Array<{ callback: () => void; cancelled: boolean }> = [];
     const camera: Array<{ resolve: (photo: Photo) => void; reject: (error: Error) => void }> = [];
     const outcomes: unknown[] = [];
     const phases: PreviewPhase[] = [];
     const preview = createCameraPreview({
       takePicture: () => new Promise<Photo>((resolve, reject) => camera.push({ resolve, reject })),
+      captureGate: gate,
+      scheduleCaptureTimeout: callback => {
+        const timer = { callback, cancelled: false };
+        deadlines.push(timer);
+        if (synchronousDeadline) callback();
+        return () => { timer.cancelled = true; };
+      },
       scheduleStartupTimeout: callback => {
         const timer = { callback, cancelled: false };
         queue.push(timer);
@@ -148,8 +156,10 @@ async function verifyCameraPreview(base64: string) {
     });
     preview.subscribe(() => phases.push(preview.getSnapshot()));
     preview.start();
-    return { preview, queue, camera, outcomes, phases };
+    return { preview, queue, deadlines, camera, outcomes, phases, gate };
   };
+  // Allow provider promise/finally and the gated result callback to settle.
+  const drain = () => new Promise<void>(resolve => setTimeout(resolve, 0));
   const good = fixture();
   good.preview.start();
   await good.preview.capture(); // ref/permission is not proof of readiness
@@ -163,8 +173,13 @@ async function verifyCameraPreview(base64: string) {
   const accepted = good.preview.capture();
   await good.preview.capture();
   assert.equal(good.camera.length, 1);
+  assert.equal(good.deadlines.length, 1);
+  assert.equal(good.gate.getSnapshot(), true);
   good.camera[0].resolve({ base64 });
   await accepted;
+  assert.equal(good.gate.getSnapshot(), false);
+  assert.ok(good.deadlines[0].cancelled);
+  good.deadlines[0].callback();
   good.preview.onMountError();
   good.preview.onCameraReady();
   good.preview.back();
@@ -203,8 +218,19 @@ async function verifyCameraPreview(base64: string) {
       late.queue[0].callback(); // a prior lifecycle's timer cannot fail the new one
       late.preview.onCameraReady();
     }
-    late.camera[0].resolve({ base64 });
+    // Terminal navigation resolves the UI capture promise immediately, not
+    // after the SDK settles. A new preview cannot capture while it is busy.
     await pending;
+    assert.equal(late.gate.getSnapshot(), true);
+    assert.ok(late.deadlines[0].cancelled);
+    if (signal === 'unmount') {
+      await late.preview.capture();
+      assert.equal(late.camera.length, 1);
+    }
+    late.camera[0].resolve({ base64 });
+    await drain();
+    assert.equal(late.gate.getSnapshot(), false);
+    late.deadlines[0].callback();
     assert.deepEqual(late.outcomes, signal === 'back' ? [{ name: 'back' }] : signal === 'mount-error'
       ? [{ name: 'error', code: 'camera_unavailable' }] : []);
     if (signal === 'unmount') {
@@ -222,6 +248,58 @@ async function verifyCameraPreview(base64: string) {
   await noPhoto;
   assert.deepEqual(absent.outcomes, [{ name: 'error', code: 'capture_failed' }]);
   console.log('PREVIEW SMOKE PASS: pre-ready/duplicate capture blocked, startup error/timeout, Back/unmount suppress late photo, fresh retry');
+
+  // Both timeout + late success and timeout + late rejection, with an
+  // independent controller sharing the same gate to model route remount.
+  for (const settles of ['resolve', 'reject'] as const) {
+    const old = fixture();
+    old.preview.onCameraReady();
+    const timed = old.preview.capture();
+    old.deadlines[0].callback();
+    await timed; // still no SDK completion
+    assert.ok(old.deadlines[0].cancelled);
+    assert.equal(old.gate.getSnapshot(), true);
+    assert.deepEqual(old.outcomes, [{ name: 'error', code: 'capture_timeout' }]);
+    assert.equal(old.preview.getSnapshot(), 'closed');
+    old.deadlines[0].callback();
+    old.preview.onMountError();
+    old.preview.back();
+
+    const retry = fixture(old.gate);
+    retry.preview.onCameraReady();
+    await retry.preview.capture();
+    assert.equal(retry.camera.length, 0);
+    assert.equal(retry.preview.getSnapshot(), 'ready');
+    if (settles === 'resolve') old.camera[0].resolve({ base64 });
+    else old.camera[0].reject(new Error('private late failure'));
+    await drain();
+    assert.equal(old.gate.getSnapshot(), false);
+    assert.deepEqual(old.outcomes, [{ name: 'error', code: 'capture_timeout' }]);
+    const fresh = retry.preview.capture();
+    assert.equal(retry.camera.length, 1);
+    old.deadlines[0].callback(); // stale callback cannot stop the new capture
+    retry.camera[0].resolve({ base64 });
+    await fresh;
+    assert.ok(retry.deadlines[0].cancelled);
+    assert.deepEqual(retry.outcomes, [{ name: 'captured', base64 }]);
+  }
+  const reentrant = fixture();
+  reentrant.preview.onCameraReady();
+  reentrant.gate.subscribe(() => { if (reentrant.gate.getSnapshot()) reentrant.preview.back(); });
+  await reentrant.preview.capture();
+  await drain();
+  assert.equal(reentrant.camera.length, 0);
+  assert.deepEqual(reentrant.outcomes, [{ name: 'back' }]);
+  assert.equal(reentrant.gate.getSnapshot(), false);
+
+  const immediate = fixture(createCaptureGate(), true);
+  immediate.preview.onCameraReady();
+  await immediate.preview.capture();
+  assert.deepEqual(immediate.outcomes, [{ name: 'error', code: 'capture_timeout' }]);
+  assert.equal(immediate.camera.length, 0);
+  assert.ok(immediate.deadlines[0].cancelled);
+  assert.equal(immediate.gate.getSnapshot(), false);
+  console.log('CAPTURE DEADLINE SMOKE PASS: bounded terminal result, late success/rejection ignored, cross-preview gate, no overlapping provider calls, fresh capture after settlement');
 }
 
 // Same state controller as App.tsx, with an intentionally adversarial scheduler.
@@ -323,6 +401,15 @@ function verifyFlow(goodJpeg: string, darkJpeg: string) {
   assert.equal(acquisitionError.code, 'capture_failed');
   assert.equal(acquisitionError.retry, 'capture');
   assert.ok(flow.dispatch(acquisitionError, { type: 'retry' }));
+  const timingOut = snapshot();
+  assert.ok(flow.dispatch(timingOut, { type: 'capture_failed', code: 'capture_timeout' }));
+  const timeoutError = snapshot();
+  assert.equal(timeoutError.name, 'error');
+  if (timeoutError.name !== 'error') throw new Error('expected timeout error');
+  assert.equal(timeoutError.code, 'capture_timeout');
+  assert.equal(timeoutError.retry, 'capture');
+  assert.ok(flow.dispatch(timeoutError, { type: 'retry' }));
+  assert.equal(flow.dispatch(timingOut, { type: 'captured', base64: goodJpeg }), false);
   assert.ok(flow.dispatch(snapshot(), { type: 'captured', base64: 'not-a-jpeg' }));
   queue[3].callback();
   const decodeError = snapshot();
