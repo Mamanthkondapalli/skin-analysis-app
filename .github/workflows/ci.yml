@@ -30,5 +30,7 @@ jobs:
         run: npx playwright install --with-deps chromium --only-shell
       - name: Browser sample, preview recovery and shutter quality gate (synthetic only)
         run: npm run smoke:web
+      - name: Browser held camera response recovery (separate synthetic fixture)
+        run: npm run smoke:web:capture-fault
       - name: Calibration harness smoke run
         run: npx tsx scripts/calibration-report.ts --synthetic
