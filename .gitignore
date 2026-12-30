@@ -6,3 +6,6 @@ dist/
 
 # Calibration photos are of a real face — never commit them.
 calibration-photos/
+
+# Disposable browser fault-fixture Expo export
+.camera-fault-*/

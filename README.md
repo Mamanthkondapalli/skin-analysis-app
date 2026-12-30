@@ -148,6 +148,40 @@ not native camera behavior, hardware shutdown or physical acquisition timing.
 The deadline does not cancel SDK media acquisition; the app does not claim
 secure erasure of temporary camera cache files or a general privacy guarantee.
 
+### Bounded shutter response and safe retry
+
+A ready preview starts a separate 10-second app-side capture deadline when
+the shutter is pressed. If the SDK promise is still pending at the deadline,
+the app closes the preview and displays a recoverable `capture_timeout`
+error; no image is processed and no scores or recommendations are shown.
+Back, mount failure and disposal also finish the UI attempt without waiting
+for the SDK. Success, rejection and every terminal route clear the deadline,
+and a stale timer or late response cannot reopen that scan.
+
+The capture gate is shared for the lifetime of the app runtime, not just a
+single preview. The old SDK promise may still be pending after its UI attempt
+closes: Try again waits without mounting another camera view, and no new
+shutter call begins until the prior promise settles. Back remains usable,
+including the camera-free sample path. If the request never settles, fully
+close and reopen the app (or reload the web page); Start over alone does not
+reset the gate. This is conservative serialization at the app boundary,
+not an SDK cancellation mechanism or a hardware shutdown guarantee. Timers
+can be deferred while the app/browser is suspended; the timeout is not a
+real-time native acquisition SLA. No secure erasure claim is made.
+
+`npm run smoke:scan` forces canceled deadlines, late success and rejection,
+a new preview sharing the gate, lifecycle replacement and a synchronous
+timer; the UI promise resolves at the simulated deadline while the old SDK
+call remains blocked from overlap. The normal `smoke:web` still runs the
+unmodified Expo production export through actual shutter/encode/decode.
+`npm run smoke:web:capture-fault` builds a separate disposable Expo project
+from the same app sources, adding a test-only entrypoint that holds or rejects
+the real Expo JPEG response **after encoding**. Desktop/narrow browser cases
+exercise the actual timeout screen, no second preview or shutter before
+settlement, late success after retry and late rejection after Back/sample,
+and a fresh dark retake. The fault entrypoint is absent from the normal app
+build. These synthetic fixtures do not simulate native hardware timing.
+
 ### Browser shutter and JPEG format contract
 
 Expo web capture defaults to PNG and returns a full data URL, whereas the
