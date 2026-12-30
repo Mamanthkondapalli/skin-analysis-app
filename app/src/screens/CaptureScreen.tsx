@@ -3,7 +3,7 @@ import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Platform, StyleSheet, Text, View } from 'react-native';
 import { GhostButton, PrimaryButton, Screen } from '../components';
 import { color, radius, space, type } from '../theme';
-import { CAMERA_START_TIMEOUT_MS, createCameraPreview } from '../cameraPreview';
+import { CAMERA_CAPTURE_TIMEOUT_MS, CAMERA_START_TIMEOUT_MS, createCaptureGate, createCameraPreview } from '../cameraPreview';
 import type { CameraFailureCode } from '../scanAttempt';
 
 type Props = {
@@ -12,7 +12,14 @@ type Props = {
   onBack: () => void;
 };
 
+// One gate per app runtime, not per mounted preview. Retry cannot issue a
+// second SDK capture (or mount another camera view) while one is unresolved.
+const captureGate = createCaptureGate();
+
 export function CaptureScreen(props: Props) {
+  const busy = useSyncExternalStore(captureGate.subscribe, captureGate.getSnapshot, captureGate.getSnapshot);
+  const [admitted, setAdmitted] = useState(!busy);
+  useEffect(() => { if (!busy) setAdmitted(true); }, [busy]);
   // Query explicitly so an unsupported/failed permissions API is recoverable.
   const [permission, requestPermission, getPermission] = useCameraPermissions({ get: false });
   const [checkFailed, setCheckFailed] = useState(false);
@@ -47,6 +54,19 @@ export function CaptureScreen(props: Props) {
       if (active.current) setRequesting(false);
     }
   };
+
+  if (!admitted) {
+    return (
+      <Screen>
+        <Text style={styles.title} accessibilityRole="header">Waiting for previous capture</Text>
+        <Text style={styles.body} accessibilityLiveRegion="polite">
+          A previous camera request is still finishing. When it returns, the preview can open. If it never responds, close and reopen the app or reload the web page.
+        </Text>
+        <View style={{ flex: 1 }} />
+        <GhostButton label="Back" onPress={goBack} />
+      </Screen>
+    );
+  }
 
   if (!permission?.granted) {
     const blocked = permission !== null && !permission.canAskAgain;
@@ -89,6 +109,11 @@ function CameraPreview({ onCaptured, onCaptureFailed, onBack }: Props) {
       // imageType is web-specific, leaving native capture options unchanged.
       ...(Platform.OS === 'web' ? { imageType: 'jpg' as const } : {}),
     }) ?? Promise.resolve(undefined),
+    captureGate,
+    scheduleCaptureTimeout: (callback) => {
+      const timer = setTimeout(callback, CAMERA_CAPTURE_TIMEOUT_MS);
+      return () => clearTimeout(timer);
+    },
     scheduleStartupTimeout: (callback) => {
       const timer = setTimeout(callback, CAMERA_START_TIMEOUT_MS);
       return () => clearTimeout(timer);
@@ -98,6 +123,7 @@ function CameraPreview({ onCaptured, onCaptureFailed, onBack }: Props) {
     onBack,
   }));
   const phase = useSyncExternalStore(preview.subscribe, preview.getSnapshot, preview.getSnapshot);
+  const busy = useSyncExternalStore(captureGate.subscribe, captureGate.getSnapshot, captureGate.getSnapshot);
   useEffect(() => {
     preview.start();
     return () => preview.dispose();
@@ -115,10 +141,10 @@ function CameraPreview({ onCaptured, onCaptureFailed, onBack }: Props) {
       </View>
       <View style={styles.controls}>
         <Text style={styles.status} accessibilityLiveRegion="polite">
-          {phase === 'starting' ? 'Waiting for camera preview…' : phase === 'ready' ? 'Camera preview ready' : 'Finishing capture…'}
+          {phase === 'starting' ? 'Waiting for camera preview…' : phase === 'ready' ? busy ? 'Waiting for previous capture…' : 'Camera preview ready' : 'Finishing capture…'}
         </Text>
         <PrimaryButton label={phase === 'starting' ? 'Starting camera…' : phase === 'ready' ? 'Capture' : 'Capturing…'}
-          onPress={preview.capture} disabled={phase !== 'ready'} />
+          onPress={preview.capture} disabled={phase !== 'ready' || busy} />
         <View style={{ height: space.m }} />
         <GhostButton label="Back" onPress={preview.back} />
       </View>
