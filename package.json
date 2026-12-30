@@ -15,7 +15,8 @@
     "typecheck:app": "npm exec -w app tsc -- --noEmit",
     "smoke:scan": "node --import tsx scripts/smoke-e2e.ts",
     "build:web": "npm run build:web -w app",
-    "smoke:web": "node scripts/smoke-web.mjs"
+    "smoke:web": "node scripts/smoke-web.mjs",
+    "smoke:web:capture-fault": "node scripts/smoke-capture-fault.mjs"
   },
   "devDependencies": {
     "playwright": "1.66.1",
