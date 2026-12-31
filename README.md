@@ -182,6 +182,48 @@ settlement, late success after retry and late rejection after Back/sample,
 and a fresh dark retake. The fault entrypoint is absent from the normal app
 build. These synthetic fixtures do not simulate native hardware timing.
 
+### Foreground-only camera scan lifecycle
+
+Only an active React Native AppState admits a camera scan or camera retry.
+Unknown, unavailable, inactive and background states do not open a camera.
+An observed loss of active status during permission lookup/request, preview
+startup, shutter response, or queued camera processing immediately invalidates
+that scan's stage, abandons pending app-side capture data, and shows the
+recoverable `camera_interrupted` route. Returning to the foreground does not
+mount a camera or process a previously captured image automatically: choose
+Try again to start a fresh preview, or return to start for the synthetic sample.
+The sample flow is camera-free and continues independently; completed
+results/routines are not erased merely by switching apps.
+
+A pending shutter SDK call still owns the runtime-wide capture gate described
+above, so an explicit retry waits until it settles instead of overlapping
+another shutter or preview. This is app-level abandonment, not cancellation
+of the operating system's permission prompt, native camera request or pending
+browser media acquisition. For example, a browser SDK can resolve a stream
+after its original view unmounts; the app rejects stale routes but cannot
+guarantee shutdown of all late SDK resources. Already-acquired synthetic
+preview tracks stop in the browser test on unmount. AppState transitions may
+arrive late or be delayed while suspended; the app cannot preempt synchronous
+vision work already running or promise secure erasure of SDK cache files.
+An iOS permission dialog or other system UI may itself report a non-active
+state and require another explicit scan once active. Native timing and
+physical camera/permission behavior have not been tested.
+
+`npm run smoke:scan` exercises the production flow controller with initially
+inactive admission, duplicate lifecycle signals, stale callbacks, canceled
+queued processing, reentrant interruption, fresh retries and unaffected
+sample stages. The normal `smoke:web` drives the actual Expo export through
+React Native Web's AppState listener using **programmatically simulated
+visibility events**, at desktop and narrow widths. It verifies initially
+hidden admission, permission and startup late rejections, ready preview
+interruption, no automatic reopen, a fresh dark Retake, and the sample path.
+The separate `smoke:web:capture-fault` also interrupts a deliberately held
+post-encoding JPEG response and tests both late success and rejection,
+explicit retry, no extra SDK call while gated, and a fresh capture. Only
+synthetic generated media is used. These checks are not evidence of real
+background scheduling, native hardware behavior, medical accuracy or privacy
+guarantees.
+
 ### Browser shutter and JPEG format contract
 
 Expo web capture defaults to PNG and returns a full data URL, whereas the
