@@ -123,7 +123,9 @@ async function verifyRecovery() {
   assert.ok(!('attributes' in dark) && !('recommendation' in dark));
   console.log('RECOVERY SMOKE PASS: camera reject/missing/empty, decode errors, scan failure, sample/valid JPEG and quality retake');
   await verifyCameraPreview(jpegBase64);
-  verifyFlow(jpegBase64, encoded(syntheticFace({ skin: [30, 30, 30], texture: 0.4 })));
+  const darkJpeg = encoded(syntheticFace({ skin: [30, 30, 30], texture: 0.4 }));
+  verifyFlow(jpegBase64, darkJpeg);
+  verifyCameraLifecycle(jpegBase64, darkJpeg);
 }
 
 // Use the exact preview controller consumed by CaptureScreen. Force canceled
@@ -529,6 +531,132 @@ function verifyFlow(goodJpeg: string, darkJpeg: string) {
   assert.equal(failure.retry, 'consent');
   assert.ok(!JSON.stringify(failure).includes('private scheduler detail'));
   console.log('FLOW SMOKE PASS: stale events/timers, source recovery, restart, disposal and reentrancy');
+}
+
+// Force an app interruption before/after dispatch, during queued processing
+// and during a reentrant runner. The exact same controller is used by App.
+function verifyCameraLifecycle(goodJpeg: string, darkJpeg: string) {
+  const jobs: Array<{ callback: () => void; cancelled: boolean }> = [];
+  let runs = 0;
+  const flow = createScanFlow({
+    cameraInitiallyActive: false, // initially backgrounded/unknown/unavailable
+    run: source => {
+      runs++;
+      return runScanAttempt(source, ctx, timestamp, catalog);
+    },
+    schedule: callback => {
+      const job = { callback, cancelled: false };
+      jobs.push(job);
+      return () => { job.cancelled = true; };
+    },
+  });
+  const snapshot = flow.getSnapshot;
+  const dispatch = (action: Parameters<typeof flow.dispatch>[1]) => flow.dispatch(snapshot(), action);
+  const interrupted = () => {
+    const stage = snapshot();
+    assert.ok(stage.name === 'error');
+    assert.equal(stage.code, 'camera_interrupted');
+    assert.equal(stage.retry, 'capture');
+    assert.deepEqual(Object.keys(stage).sort(), ['code', 'name', 'retry', 'revision']);
+    assert.ok(!flow.canUseCamera(stage));
+    return stage;
+  };
+
+  assert.ok(dispatch({ type: 'agree' }));
+  const initiallyBlocked = interrupted();
+  assert.ok(dispatch({ type: 'retry' }));
+  assert.equal(snapshot(), initiallyBlocked, 'no retry while the app is inactive');
+  flow.setCameraActive(true);
+  assert.equal(snapshot(), initiallyBlocked, 'foreground must not launch a camera');
+  assert.ok(dispatch({ type: 'retry' }));
+  const first = snapshot();
+  assert.ok(flow.canUseCamera(first));
+  flow.setCameraActive(false);
+  const previewBlocked = interrupted();
+  assert.equal(flow.canUseCamera(first), false);
+  assert.equal(flow.dispatch(first, { type: 'captured', base64: goodJpeg }), false);
+  assert.equal(flow.dispatch(first, { type: 'capture_failed', code: 'camera_unavailable' }), false);
+  flow.setCameraActive(false);
+  assert.equal(snapshot(), previewBlocked, 'duplicate lifecycle signals are idempotent');
+  flow.setCameraActive(true);
+  assert.equal(snapshot(), previewBlocked);
+  assert.ok(dispatch({ type: 'retry' }));
+  const second = snapshot();
+  assert.notEqual(second.revision, first.revision);
+  assert.ok(flow.canUseCamera(second));
+  assert.equal(flow.canUseCamera(first), false);
+  assert.ok(dispatch({ type: 'captured', base64: goodJpeg }));
+  const queued = snapshot();
+  assert.equal(queued.name, 'processing');
+  assert.deepEqual(Object.keys(queued).sort(), ['name', 'retry', 'revision']);
+  flow.setCameraActive(false);
+  const processingBlocked = interrupted();
+  assert.ok(jobs[0].cancelled);
+  jobs[0].callback(); // canceled timer still delivered
+  assert.equal(runs, 0);
+  assert.equal(snapshot(), processingBlocked);
+  flow.setCameraActive(true);
+  assert.equal(snapshot(), processingBlocked);
+  assert.ok(dispatch({ type: 'retry' }));
+  assert.ok(dispatch({ type: 'captured', base64: darkJpeg }));
+  jobs[0].callback();
+  assert.equal(runs, 0);
+  jobs[1].callback();
+  assert.equal(runs, 1);
+  assert.equal(snapshot().name, 'retake');
+  flow.setCameraActive(false);
+  assert.equal(snapshot().name, 'retake');
+  assert.ok(dispatch({ type: 'retry' }));
+  interrupted();
+  assert.ok(dispatch({ type: 'back' }));
+  assert.equal(snapshot().name, 'consent');
+
+  // A camera-free sample need not wait for or react to app activity.
+  assert.ok(dispatch({ type: 'demo' }));
+  const sampleProcessing = snapshot();
+  flow.setCameraActive(true);
+  flow.setCameraActive(false);
+  assert.equal(snapshot(), sampleProcessing);
+  jobs[2].callback();
+  assert.equal(runs, 2);
+  const sampleResult = snapshot();
+  assert.equal(sampleResult.name, 'results');
+  assert.equal(sampleResult.name === 'results' && sampleResult.source, 'sample');
+  flow.setCameraActive(true);
+  assert.equal(snapshot(), sampleResult);
+  assert.ok(dispatch({ type: 'next' }));
+  const sampleRoutine = snapshot();
+  flow.setCameraActive(false);
+  assert.equal(snapshot(), sampleRoutine);
+
+  // Reentrant loss before the scheduled work is installed or while an
+  // injected runner is executing must not expose a result.
+  const beforeSchedule = createScanFlow({
+    run: () => { throw new Error('must not run'); },
+    schedule: () => { assert.fail('interrupt must prevent scheduling'); },
+  });
+  beforeSchedule.subscribe(() => {
+    if (beforeSchedule.getSnapshot().name === 'processing') beforeSchedule.setCameraActive(false);
+  });
+  assert.ok(beforeSchedule.dispatch(beforeSchedule.getSnapshot(), { type: 'agree' }));
+  assert.ok(beforeSchedule.dispatch(beforeSchedule.getSnapshot(), { type: 'captured', base64: goodJpeg }));
+  assert.equal(beforeSchedule.getSnapshot().name, 'error');
+
+  let callback: () => void = () => { assert.fail('not scheduled'); };
+  const duringRun = createScanFlow({
+    run: source => {
+      duringRun.setCameraActive(false);
+      return runScanAttempt(source, ctx, timestamp, catalog);
+    },
+    schedule: fn => { callback = fn; return () => {}; },
+  });
+  assert.ok(duringRun.dispatch(duringRun.getSnapshot(), { type: 'agree' }));
+  assert.ok(duringRun.dispatch(duringRun.getSnapshot(), { type: 'captured', base64: goodJpeg }));
+  callback();
+  const terminal = duringRun.getSnapshot();
+  assert.equal(terminal.name, 'error');
+  assert.equal(terminal.name === 'error' && terminal.code, 'camera_interrupted');
+  console.log('CAMERA LIFECYCLE SMOKE PASS: inactive entry/retry denied, preview and pending camera processing interrupted, late callbacks discarded, explicit fresh retry, sample unaffected');
 }
 
 void verifyRecovery().catch((error) => {

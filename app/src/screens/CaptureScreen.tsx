@@ -7,6 +7,7 @@ import { CAMERA_CAPTURE_TIMEOUT_MS, CAMERA_START_TIMEOUT_MS, createCaptureGate, 
 import type { CameraFailureCode } from '../scanAttempt';
 
 type Props = {
+  isCurrent: () => boolean;
   onCaptured: (base64: string) => void;
   onCaptureFailed: (code: CameraFailureCode) => void;
   onBack: () => void;
@@ -30,30 +31,34 @@ export function CaptureScreen(props: Props) {
   useEffect(() => {
     active.current = true;
     let current = true;
-    void getPermission().catch(() => {
-      if (current && active.current) setCheckFailed(true);
+    if (props.isCurrent()) void getPermission().catch(() => {
+      if (current && active.current && props.isCurrent()) setCheckFailed(true);
     });
     return () => { current = false; active.current = false; };
   }, [getPermission]);
   const goBack = () => {
-    if (!active.current) return;
+    if (!active.current || !props.isCurrent()) return;
     active.current = false;
     props.onBack();
   };
   const request = async () => {
-    if (!active.current || pending.current || (permission ? !permission.canAskAgain : !checkFailed)) return;
+    if (!active.current || !props.isCurrent() || pending.current || (permission ? !permission.canAskAgain : !checkFailed)) return;
     pending.current = true;
     setRequesting(true);
     setRequestFailed(false);
     try {
       await requestPermission();
     } catch {
-      if (active.current) setRequestFailed(true);
+      if (active.current && props.isCurrent()) setRequestFailed(true);
     } finally {
       pending.current = false;
-      if (active.current) setRequesting(false);
+      if (active.current && props.isCurrent()) setRequesting(false);
     }
   };
+
+  // A late permission result or gate notification can render before the
+  // parent commits a newer route. Never mount a stale camera preview.
+  if (!props.isCurrent()) return null;
 
   if (!admitted) {
     return (
@@ -100,15 +105,15 @@ export function CaptureScreen(props: Props) {
   return <CameraPreview {...props} onBack={goBack} />;
 }
 
-function CameraPreview({ onCaptured, onCaptureFailed, onBack }: Props) {
+function CameraPreview({ isCurrent, onCaptured, onCaptureFailed, onBack }: Props) {
   const camera = useRef<CameraView>(null);
   const [preview] = useState(() => createCameraPreview({
-    takePicture: () => camera.current?.takePictureAsync({
+    takePicture: () => isCurrent() ? camera.current?.takePictureAsync({
       base64: true, quality: 0.5,
       // Expo web defaults to PNG; the shared pipeline decodes JPEG only.
       // imageType is web-specific, leaving native capture options unchanged.
       ...(Platform.OS === 'web' ? { imageType: 'jpg' as const } : {}),
-    }) ?? Promise.resolve(undefined),
+    }) ?? Promise.resolve(undefined) : Promise.resolve(undefined),
     captureGate,
     scheduleCaptureTimeout: (callback) => {
       const timer = setTimeout(callback, CAMERA_CAPTURE_TIMEOUT_MS);
@@ -144,7 +149,7 @@ function CameraPreview({ onCaptured, onCaptureFailed, onBack }: Props) {
           {phase === 'starting' ? 'Waiting for camera preview…' : phase === 'ready' ? busy ? 'Waiting for previous capture…' : 'Camera preview ready' : 'Finishing capture…'}
         </Text>
         <PrimaryButton label={phase === 'starting' ? 'Starting camera…' : phase === 'ready' ? 'Capture' : 'Capturing…'}
-          onPress={preview.capture} disabled={phase !== 'ready' || busy} />
+          onPress={() => { if (isCurrent()) void preview.capture(); }} disabled={phase !== 'ready' || busy} />
         <View style={{ height: space.m }} />
         <GhostButton label="Back" onPress={preview.back} />
       </View>

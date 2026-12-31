@@ -24,6 +24,8 @@ export type FlowAction =
   | { type: 'next' };
 
 type Dependencies = {
+  // The app supplies its initial AppState; true preserves camera-free test callers.
+  cameraInitiallyActive?: boolean;
   run: (source: ScanSource) => ScanSession | ScanError;
   // Schedule the next turn; return a cancellation function. The callback may
   // still arrive after cancellation, so identity checks are required regardless.
@@ -43,10 +45,11 @@ type Pending = {
  * deterministic smoke runner. Screen events carry the exact rendered snapshot,
  * not merely a route name. Raw capture bytes are never part of a snapshot.
  */
-export function createScanFlow({ run, schedule }: Dependencies) {
+export function createScanFlow({ run, schedule, cameraInitiallyActive = true }: Dependencies) {
   let revision = 0;
   let current: Stage = { name: 'consent', revision };
   let active = true;
+  let cameraActive = cameraInitiallyActive;
   let pending: Pending | null = null;
   const listeners = new Set<() => void>();
 
@@ -69,6 +72,28 @@ export function createScanFlow({ run, schedule }: Dependencies) {
       abandoned.cancel = null;
       cancel?.();
     }
+  };
+
+  const interrupted = () => {
+    discardPending();
+    publish({ name: 'error', code: 'camera_interrupted', retry: 'capture' });
+  };
+
+  // Invalidate the exact camera stage immediately when the app is no longer
+  // active, before React unmounts the preview. A queued callback must not
+  // analyze an old capture when the user returns to the app.
+  const setCameraActive = (next: boolean) => {
+    cameraActive = next;
+    if (active && !next && (current.name === 'capture' ||
+        (current.name === 'processing' && current.retry === 'capture'))) {
+      interrupted();
+    }
+  };
+  const canUseCamera = (expected: Stage) =>
+    active && cameraActive && current === expected && expected.name === 'capture';
+  const enterCapture = () => {
+    if (cameraActive) publish({ name: 'capture' });
+    else if (current.name !== 'error' || current.code !== 'camera_interrupted') interrupted();
   };
 
   // A disposed flow rejects old events even if an effect is reactivated (React
@@ -137,16 +162,18 @@ export function createScanFlow({ run, schedule }: Dependencies) {
     if (action.type === 'back' && current.name !== 'consent') {
       const route = current.name === 'processing' ? current.retry : 'consent';
       discardPending();
-      publish({ name: route });
+      if (route === 'capture') enterCapture();
+      else publish({ name: route });
       return true;
     }
 
     switch (current.name) {
       case 'consent':
-        if (action.type === 'agree') { publish({ name: 'capture' }); return true; }
+        if (action.type === 'agree') { enterCapture(); return true; }
         if (action.type === 'demo') { start({ kind: 'sample' }); return true; }
         break;
       case 'capture':
+        if (!canUseCamera(expected)) return false;
         if (action.type === 'captured') { start({ kind: 'camera', base64: action.base64 }); return true; }
         if (action.type === 'capture_failed') {
           publish({ name: 'error', code: action.code ?? 'capture_failed', retry: 'capture' });
@@ -154,11 +181,16 @@ export function createScanFlow({ run, schedule }: Dependencies) {
         }
         break;
       case 'error':
-        if (action.type === 'retry') { publish({ name: current.retry }); return true; }
+        if (action.type === 'retry') {
+          if (current.retry === 'capture') enterCapture();
+          else publish({ name: 'consent' });
+          return true;
+        }
         break;
       case 'retake':
         if (action.type === 'retry') {
-          publish({ name: current.source === 'sample' ? 'consent' : 'capture' });
+          if (current.source === 'sample') publish({ name: 'consent' });
+          else enterCapture();
           return true;
         }
         break;
@@ -172,5 +204,5 @@ export function createScanFlow({ run, schedule }: Dependencies) {
     return false;
   };
 
-  return { getSnapshot, subscribe, dispatch, activate, dispose };
+  return { getSnapshot, subscribe, dispatch, activate, dispose, setCameraActive, canUseCamera };
 }

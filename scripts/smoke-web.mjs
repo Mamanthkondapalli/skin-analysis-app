@@ -69,6 +69,15 @@ try {
         if (!response.ok()) unexpected.push(`HTTP ${response.status()}: ${response.url()}`);
       });
       await page.addInitScript(() => {
+        // Deterministic visibility delivery through React Native Web's real
+        // AppState listener, not an assertion about browser/OS suspension.
+        let visibility = new URL(location.href).searchParams.has('fixture-hidden') ? 'hidden' : 'visible';
+        Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => visibility });
+        Object.defineProperty(document, 'hidden', { configurable: true, get: () => visibility === 'hidden' });
+        window.setFixtureVisibility = next => {
+          visibility = next;
+          document.dispatchEvent(new Event('visibilitychange'));
+        };
         window.cameraRequests = 0;
         window.cameraMode = 'deny';
         window.failCameraQuery = false;
@@ -108,6 +117,7 @@ try {
             paint();
             const stream = canvas.captureStream(10);
             const track = stream.getVideoTracks()[0];
+            window.lastCameraTrack = track;
             const timer = setInterval(() => {
               if (track.readyState === 'ended') clearInterval(timer);
               else paint();
@@ -123,6 +133,30 @@ try {
       const checkWidth = async () => {
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
           'Unexpected horizontal page overflow');
+      };
+      const setVisibility = state => page.evaluate(state => window.setFixtureVisibility(state), state);
+      const expectInterrupted = async () => {
+        await visible("Scan couldn't finish");
+        await visible('The camera scan was interrupted because the app was not active. Return to the app and choose Try again for a fresh scan.');
+        await visible('No scores or recommendations are available for this attempt.');
+        await hidden('Your skin today');
+        await hidden('Your starting routine');
+        await hidden('Oiliness');
+        assert.equal(await page.locator('video').count(), 0);
+        await checkWidth();
+      };
+      const openReadyPreview = async (mode, action) => {
+        await page.evaluate(mode => {
+          window.cameraMode = mode;
+          window.releaseCamera = undefined;
+        }, mode);
+        await button(action).click();
+        await visible('Waiting for camera preview…');
+        await page.waitForFunction(() => typeof window.releaseCamera === 'function');
+        await page.evaluate(() => window.releaseCamera());
+        await visible('Camera preview ready');
+        await page.waitForFunction(() => [...document.querySelectorAll('video')].some(video =>
+          video.videoWidth === 320 && video.videoHeight === 240 && video.readyState === video.HAVE_ENOUGH_DATA));
       };
       await page.goto(origin);
       await button('Try a sample scan instead').waitFor();
@@ -208,6 +242,69 @@ try {
         await checkWidth();
         assert.deepEqual(unexpected, []);
         console.log(`WEB CAPTURE DEADLINE PASS: ${viewport.width}×${viewport.height}, SDK response held, no overlapping capture or camera mount, ${viewport.width === 390 ? 'late rejection after Back/sample' : 'late success after retry'} ignored, fresh dark capture retake`);
+        // A separate actual held JPEG capture is interrupted by an AppState
+        // visibility signal, not by the 10-second deadline. Preserve the
+        // same cross-preview SDK promise gate and explicit recovery.
+        await page.evaluate(() => { window.captureFault.hold = true; });
+        await openReadyPreview('textured', 'Retake');
+        await button('Capture').click();
+        await visible('Finishing capture…');
+        await page.waitForFunction(() => typeof window.captureFault.release === 'function');
+        const interruptedRequests = await page.evaluate(() => window.cameraRequests);
+        const interruptedCalls = await page.evaluate(() => window.captureFault.calls);
+        await setVisibility('hidden');
+        await expectInterrupted();
+        await button('Try again').click(); // deliberately simulate a stale/background action
+        await expectInterrupted();
+        assert.equal(await page.evaluate(() => window.cameraRequests), interruptedRequests);
+        assert.equal(await page.evaluate(() => window.captureFault.calls), interruptedCalls);
+        await setVisibility('visible');
+        await expectInterrupted(); // foreground is not consent to restart
+        assert.equal(await page.evaluate(() => window.cameraRequests), interruptedRequests);
+        await button('Try again').click();
+        await visible('Waiting for previous capture');
+        assert.equal(await page.locator('video').count(), 0);
+        assert.equal(await page.evaluate(() => window.cameraRequests), interruptedRequests);
+        assert.equal(await page.evaluate(() => window.captureFault.calls), interruptedCalls);
+
+        if (viewport.width === 390) {
+          // Late rejection while viewing sample must not overwrite it.
+          await button('Back').click();
+          await button('Try a sample scan instead').click();
+          await visible('Synthetic sample results');
+          await page.evaluate(() => window.captureFault.release(true));
+          await visible('Synthetic sample results');
+          await button('See sample routine').click();
+          await visible('Synthetic sample routine');
+          await button('Start over').click();
+          await page.evaluate(() => { window.captureFault.hold = false; });
+          await openReadyPreview('dark', 'I agree — start scan');
+        } else {
+          // Late success after explicit retry may release the shared gate,
+          // not hand over the abandoned capture's image.
+          await page.evaluate(() => {
+            window.cameraMode = 'dark'; window.releaseCamera = undefined;
+            window.captureFault.hold = false;
+            window.captureFault.release(false);
+          });
+          await visible('Waiting for camera preview…');
+          await page.waitForFunction(() => typeof window.releaseCamera === 'function');
+          await hidden('Your skin today');
+          await page.evaluate(() => window.releaseCamera());
+          await visible('Camera preview ready');
+          await page.waitForFunction(() => [...document.querySelectorAll('video')].some(video =>
+            video.videoWidth === 320 && video.videoHeight === 240 && video.readyState === video.HAVE_ENOUGH_DATA));
+        }
+        await button('Capture').click();
+        await visible('Not measurable yet');
+        await visible('Move to better lighting — the image is too dark to measure.');
+        await hidden('Your skin today');
+        await hidden('Your starting routine');
+        assert.equal(await page.evaluate(() => window.captureFault.calls), interruptedCalls + 1);
+        assert.equal(await page.evaluate(() => window.cameraRequests), interruptedRequests + 1);
+        await checkWidth();
+        assert.deepEqual(unexpected, []);
+        console.log(`WEB CAPTURE INTERRUPTION PASS: ${viewport.width}×${viewport.height}, synthetic visibility interrupted held JPEG, no automatic reopen, hidden retry blocked, shared gate and late ${viewport.width === 390 ? 'rejection after sample' : 'success after retry'} safe, fresh dark retake`);
         continue;
       }
 
@@ -251,6 +348,23 @@ try {
       assert.equal(await page.evaluate(() => window.cameraRequests), 1);
       await hidden('Waiting for camera preview…');
       await button('Back').click();
+      await button('Try a sample scan instead').waitFor();
+
+      // A permission request can outlive the original screen. Hold the
+      // synthetic permission provider, interrupt, then deliver its rejection.
+      await page.evaluate(() => { window.cameraMode = 'mount-error'; window.releaseCamera = undefined; });
+      await button('I agree — start scan').click();
+      await visible('Camera access could not be checked. You can request it directly.');
+      await button('Allow camera').click();
+      await page.waitForFunction(() => typeof window.releaseCamera === 'function');
+      const permissionRequests = await page.evaluate(() => window.cameraRequests);
+      await setVisibility('hidden');
+      await expectInterrupted();
+      await page.evaluate(() => window.releaseCamera());
+      await setVisibility('visible');
+      await expectInterrupted();
+      assert.equal(await page.evaluate(() => window.cameraRequests), permissionRequests);
+      await button('Back to start').click();
       await button('Try a sample scan instead').waitFor();
 
       // Grant Chromium permission, but make actual Expo preview acquisition
@@ -351,6 +465,66 @@ try {
       await button('Try a sample scan instead').waitFor();
       assert.deepEqual(unexpected, []);
       console.log(`WEB CAPTURE PASS: ${viewport.width}×${viewport.height}, actual shutter/encode/decode, dark and bright retake, textured pattern accepted, no stale results`);
+
+      // Initially hidden must not request a camera even if a synthetic click
+      // reaches the UI. Sample remains camera-free and available.
+      await page.goto(origin + '/?fixture-hidden=1');
+      await button('I agree — start scan').click();
+      await expectInterrupted();
+      assert.equal(await page.evaluate(() => window.cameraRequests), 0);
+      await button('Try again').click();
+      await expectInterrupted();
+      assert.equal(await page.evaluate(() => window.cameraRequests), 0);
+      await button('Back to start').click();
+      await button('Try a sample scan instead').click();
+      await visible('Synthetic sample results');
+      await button('See sample routine').click();
+      await visible('Synthetic sample routine');
+      await setVisibility('visible');
+      await visible('Synthetic sample routine');
+      assert.equal(await page.evaluate(() => window.cameraRequests), 0);
+      await button('Start over').click();
+
+      // Pending preview startup interrupted before acquisition completes.
+      // Deliver a synthetic late rejection; SDK resource cancellation is not
+      // claimed for unresolved getUserMedia calls or native activity transitions.
+      await page.evaluate(() => { window.cameraMode = 'mount-error'; window.releaseCamera = undefined; });
+      await button('I agree — start scan').click();
+      await visible('Waiting for camera preview…');
+      await page.waitForFunction(() => typeof window.releaseCamera === 'function');
+      await setVisibility('hidden');
+      await expectInterrupted();
+      await page.evaluate(() => window.releaseCamera());
+      await setVisibility('visible');
+      await expectInterrupted();
+      assert.equal(await page.evaluate(() => window.cameraRequests), 1);
+
+      // Fresh ready preview interrupted; the already acquired synthetic
+      // video track is stopped by the real Expo view unmount cleanup.
+      await openReadyPreview('textured', 'Try again');
+      assert.equal(await page.evaluate(() => window.cameraRequests), 2);
+      await setVisibility('hidden');
+      await expectInterrupted();
+      await page.waitForFunction(() => window.lastCameraTrack.readyState === 'ended');
+      await setVisibility('visible');
+      await expectInterrupted();
+      assert.equal(await page.evaluate(() => window.cameraRequests), 2);
+      await capture('dark', 'Try again');
+      await expectRetake(darkMessage);
+      assert.equal(await page.evaluate(() => window.cameraRequests), 3);
+      await setVisibility('hidden');
+      await button('Retake').click();
+      await expectInterrupted();
+      assert.equal(await page.evaluate(() => window.cameraRequests), 3);
+      await button('Back to start').click();
+      await button('Try a sample scan instead').click();
+      await visible('Synthetic sample results');
+      await setVisibility('visible');
+      await visible('Synthetic sample results');
+      assert.equal(await page.evaluate(() => window.cameraRequests), 3);
+      assert.deepEqual(unexpected, []);
+      console.log(`WEB CAMERA LIFECYCLE PASS: ${viewport.width}×${viewport.height}, initial hidden/permission/startup/ready interruptions, explicit recovery, ready synthetic track ended, no stale result, sample unaffected`);
+
 
 
     } finally {
