@@ -224,6 +224,30 @@ synthetic generated media is used. These checks are not evidence of real
 background scheduling, native hardware behavior, medical accuracy or privacy
 guarantees.
 
+### Keyboard navigation and route focus
+
+The web app moves focus to a meaningful heading when a scan screen opens or
+a distinct camera panel replaces it. These headings are programmatically
+focusable without adding a stop to Tab navigation. Permission and preview
+status updates on the same panel do not refocus the heading. If temporarily
+disabling a focused permission button leaves focus on the browser body,
+re-enabling it restores that control only when focus is still unclaimed.
+Moving to Back while waiting is respected. Primary and secondary buttons show an explicit, high-contrast outline on
+focus; the disabled shutter is skipped until ready. The screen titles and
+routine subsections also expose heading semantics without forcing native
+assistive-technology focus.
+
+In `npm run smoke:web`, the actual production Expo export is exercised with
+keyboard Tab, Enter and Space at 1280×900 and 390×844. The browser smoke checks
+heading focus and the visible outline across the camera-free sample,
+results, routine, restart, camera access and denial, preview error/retry,
+retake and recovery. It verifies recovery of lost permission-button focus,
+that Back retains focus through both a delayed permission denial and a
+ready-preview status change, and the sample
+does not request a camera. Only synthetic media is used; native screen
+reader announcements, hardware keyboard behavior and general accessibility
+conformance have not been assessed.
+
 ### Browser shutter and JPEG format contract
 
 Expo web capture defaults to PNG and returns a full data URL, whereas the
