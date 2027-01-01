@@ -2,7 +2,7 @@ import { AttributeVector, Concern, toneClass } from '@skin/vision';
 import { Recommendation } from '@skin/knowledge';
 import React from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
-import { Card, GhostButton, PrimaryButton, Screen, ScoreBar } from '../components';
+import { Card, GhostButton, PrimaryButton, Screen, ScreenHeading, ScoreBar } from '../components';
 import { color, space, type } from '../theme';
 
 const LABELS: Record<Concern, string> = {
@@ -36,7 +36,7 @@ export function ResultsScreen({
   return (
     <Screen style={{ paddingHorizontal: 0 }}>
       <ScrollView contentContainerStyle={{ paddingHorizontal: space.xl, paddingBottom: space.xl }}>
-        <Text style={styles.title}>{source === 'sample' ? 'Synthetic sample results' : 'Your skin today'}</Text>
+        <ScreenHeading style={styles.title}>{source === 'sample' ? 'Synthetic sample results' : 'Your skin today'}</ScreenHeading>
         {source === 'sample' && (
           <Text style={styles.caption}>Synthetic example — not measurements of your skin.</Text>
         )}

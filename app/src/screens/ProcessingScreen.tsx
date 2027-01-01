@@ -1,6 +1,6 @@
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { GhostButton, PrimaryButton, Screen } from '../components';
+import { GhostButton, PrimaryButton, Screen, ScreenHeading } from '../components';
 import { ScanErrorCode } from '../scanAttempt';
 import { color, space, type } from '../theme';
 
@@ -8,7 +8,7 @@ import { color, space, type } from '../theme';
 export function ProcessingScreen() {
   return (
     <Screen>
-      <Text style={styles.title} accessibilityRole="header">Checking capture</Text>
+      <ScreenHeading style={styles.title}>Checking capture</ScreenHeading>
       <Text style={styles.body}>
         Capture quality is checked first. Only a usable capture proceeds to measurement and routine generation.
       </Text>
@@ -30,7 +30,7 @@ export function ScanErrorScreen({
 }: { code: ScanErrorCode; onRetry: () => void; onBack: () => void }) {
   return (
     <Screen>
-      <Text style={styles.title} accessibilityRole="header">Scan couldn't finish</Text>
+      <ScreenHeading style={styles.title}>Scan couldn't finish</ScreenHeading>
       <Text style={styles.body}>{recoveryMessage[code]}</Text>
       <Text style={styles.body}>No scores or recommendations are available for this attempt.</Text>
       <View style={{ flex: 1 }} />

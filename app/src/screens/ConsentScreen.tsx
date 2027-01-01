@@ -1,6 +1,6 @@
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { GhostButton, PrimaryButton, Screen } from '../components';
+import { GhostButton, PrimaryButton, Screen, ScreenHeading, SectionHeading } from '../components';
 import { color, space, type } from '../theme';
 
 export function ConsentScreen({
@@ -12,13 +12,13 @@ export function ConsentScreen({
 }) {
   return (
     <Screen>
-      <Text style={styles.display}>Skin analysis</Text>
+      <ScreenHeading style={styles.display}>Skin analysis</ScreenHeading>
       <Text style={styles.body}>
         This app measures how your skin looks — oiliness, redness, texture, tone
         evenness — and suggests a routine you can grow into safely.
       </Text>
       <View style={{ height: space.xl }} />
-      <Text style={styles.heading}>Before you scan</Text>
+      <SectionHeading style={styles.heading}>Before you scan</SectionHeading>
       <Text style={styles.body}>
         The app processes captures locally and does not upload scan data or save
         a scan history. Camera runtimes may create temporary cache files.
