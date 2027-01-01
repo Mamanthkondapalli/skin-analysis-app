@@ -1,7 +1,7 @@
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Platform, StyleSheet, Text, View } from 'react-native';
-import { GhostButton, PrimaryButton, Screen } from '../components';
+import { GhostButton, PrimaryButton, Screen, ScreenHeading } from '../components';
 import { color, radius, space, type } from '../theme';
 import { CAMERA_CAPTURE_TIMEOUT_MS, CAMERA_START_TIMEOUT_MS, createCaptureGate, createCameraPreview } from '../cameraPreview';
 import type { CameraFailureCode } from '../scanAttempt';
@@ -63,7 +63,7 @@ export function CaptureScreen(props: Props) {
   if (!admitted) {
     return (
       <Screen>
-        <Text style={styles.title} accessibilityRole="header">Waiting for previous capture</Text>
+        <ScreenHeading style={styles.title}>Waiting for previous capture</ScreenHeading>
         <Text style={styles.body} accessibilityLiveRegion="polite">
           A previous camera request is still finishing. When it returns, the preview can open. If it never responds, close and reopen the app or reload the web page.
         </Text>
@@ -77,7 +77,7 @@ export function CaptureScreen(props: Props) {
     const blocked = permission !== null && !permission.canAskAgain;
     return (
       <Screen>
-        <Text style={styles.title} accessibilityRole="header">Camera access</Text>
+        <ScreenHeading style={styles.title}>Camera access</ScreenHeading>
         <Text style={styles.body}>
           The scan needs the front camera. Nothing is uploaded — analysis runs
           on this device.
@@ -93,7 +93,7 @@ export function CaptureScreen(props: Props) {
         </Text>
         <View style={{ flex: 1 }} />
         {!blocked && <PrimaryButton label={requesting ? 'Requesting access…' : 'Allow camera'} onPress={request}
-          disabled={(!permission && !checkFailed) || requesting} />}
+          disabled={(!permission && !checkFailed) || requesting} restoreFocusOnEnable />}
         <View style={{ height: space.m }} />
         <GhostButton label="Back" onPress={goBack} />
       </Screen>
@@ -145,6 +145,7 @@ function CameraPreview({ isCurrent, onCaptured, onCaptureFailed, onBack }: Props
         </Text>
       </View>
       <View style={styles.controls}>
+        <ScreenHeading style={styles.previewTitle}>Camera preview</ScreenHeading>
         <Text style={styles.status} accessibilityLiveRegion="polite">
           {phase === 'starting' ? 'Waiting for camera preview…' : phase === 'ready' ? busy ? 'Waiting for previous capture…' : 'Camera preview ready' : 'Finishing capture…'}
         </Text>
@@ -185,5 +186,6 @@ const styles = StyleSheet.create({
     borderRadius: radius.control,
     overflow: 'hidden',
   },
+  previewTitle: { ...type.heading, color: color.textPrimary, marginBottom: space.s },
   controls: { padding: space.xl },
 });

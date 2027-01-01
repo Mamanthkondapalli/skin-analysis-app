@@ -1,7 +1,7 @@
 import { QualityReport } from '@skin/vision';
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { Card, GhostButton, PrimaryButton, Screen } from '../components';
+import { Card, GhostButton, PrimaryButton, Screen, ScreenHeading } from '../components';
 import { color, space, type } from '../theme';
 
 /** The error state gets the same design attention as results. */
@@ -18,7 +18,7 @@ export function RetakeScreen({
 }) {
   return (
     <Screen>
-      <Text style={styles.title}>{source === 'sample' ? 'Synthetic sample not measurable' : 'Not measurable yet'}</Text>
+      <ScreenHeading style={styles.title}>{source === 'sample' ? 'Synthetic sample not measurable' : 'Not measurable yet'}</ScreenHeading>
       <Text style={styles.body}>
         {source === 'sample'
           ? 'Nothing was scored from this synthetic sample. Return to the sample options without opening the camera.'

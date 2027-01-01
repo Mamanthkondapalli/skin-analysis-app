@@ -1,7 +1,7 @@
 import { Recommendation } from '@skin/knowledge';
 import React from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
-import { Card, GhostButton, Screen } from '../components';
+import { Card, GhostButton, Screen, ScreenHeading, SectionHeading } from '../components';
 import { color, space, type } from '../theme';
 
 export function RoutineScreen({
@@ -18,7 +18,7 @@ export function RoutineScreen({
   return (
     <Screen style={{ paddingHorizontal: 0 }}>
       <ScrollView contentContainerStyle={{ paddingHorizontal: space.xl, paddingBottom: space.xl }}>
-        <Text style={styles.title}>{source === 'sample' ? 'Synthetic sample routine' : 'Your starting routine'}</Text>
+        <ScreenHeading style={styles.title}>{source === 'sample' ? 'Synthetic sample routine' : 'Your starting routine'}</ScreenHeading>
         {source === 'sample' && (
           <Text style={styles.body}>Synthetic example — these product suggestions are not personalized to you.</Text>
         )}
@@ -35,7 +35,7 @@ export function RoutineScreen({
 
         {(['am', 'pm'] as const).map((time) => (
           <View key={time}>
-            <Text style={styles.heading}>{time === 'am' ? 'Morning' : 'Evening'}</Text>
+            <SectionHeading style={styles.heading}>{time === 'am' ? 'Morning' : 'Evening'}</SectionHeading>
             {(time === 'am' ? am : pm).map((s, i) => (
               <Card key={`${time}-${s.slot}-${i}`}>
                 <Text style={styles.slot}>{s.slot.toUpperCase()}</Text>
@@ -50,7 +50,7 @@ export function RoutineScreen({
           </View>
         ))}
 
-        <Text style={styles.heading}>Top picks by concern</Text>
+        <SectionHeading style={styles.heading}>Top picks by concern</SectionHeading>
         {Object.entries(recommendation.productsByConcern).map(([concern, picks]) => (
           <View key={concern}>
             {picks.slice(0, 3).map(({ product, rationale }) => (
