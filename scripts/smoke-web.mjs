@@ -94,6 +94,7 @@ try {
             // Release explicitly after asserting the actual app's waiting UI.
             await new Promise(resolve => { window.releaseCamera = resolve; });
             if (mode === 'mount-error') throw new DOMException('Fixture preview failed', 'NotReadableError');
+            if (mode === 'held-deny') throw new DOMException('Fixture rejected access after waiting', 'NotAllowedError');
             // Real browser MediaStream carrying only a generated canvas frame.
             // This works in headless CI without a device or fixture photo.
             const canvas = document.createElement('canvas');
@@ -133,6 +134,40 @@ try {
       const checkWidth = async () => {
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
           'Unexpected horizontal page overflow');
+      };
+      // Keyboard-only route navigation through real focus and role semantics.
+      // Headings receive route focus but must not become a sequential tab stop.
+      const focusedHeading = async name => {
+        const heading = page.getByRole('heading', { name, exact: true });
+        await heading.waitFor({ state: 'visible' });
+        await page.waitForFunction(text => document.activeElement?.textContent === text, name);
+        assert.equal(await heading.evaluate(el => el === document.activeElement && el.tabIndex === -1), true,
+          `Expected new route heading focus: ${name}`);
+      };
+      const focusedButton = async name => {
+        const target = button(name);
+        await page.waitForFunction(label => document.activeElement?.textContent === label, name);
+        assert.equal(await target.evaluate(el => el === document.activeElement), true, `Expected focus: ${name}`);
+        // Assert the app's explicit high-contrast outline, not just browser
+        // focus state or a CSS class. The ring does not modify layout.
+        await page.waitForFunction(label => {
+          const element = document.activeElement;
+          if (element?.textContent !== label) return false;
+          const style = getComputedStyle(element);
+          return style.outlineStyle === 'solid' && style.outlineWidth === '2px' &&
+            style.outlineOffset === '3px' && style.outlineColor === 'rgb(242, 239, 234)';
+        }, name);
+      };
+      const tabTo = async name => {
+        const target = button(name);
+        for (let steps = 0; steps < 5 && !await target.evaluate(el => el === document.activeElement); steps++) {
+          await page.keyboard.press('Tab');
+        }
+        await focusedButton(name);
+      };
+      const keyAction = async (name, key = 'Enter') => {
+        await tabTo(name);
+        await page.keyboard.press(key);
       };
       const setVisibility = state => page.evaluate(state => window.setFixtureVisibility(state), state);
       const expectInterrupted = async () => {
@@ -308,19 +343,29 @@ try {
         continue;
       }
 
-      await button('Try a sample scan instead').click();
+      await focusedHeading('Skin analysis');
+      await page.getByRole('heading', { name: 'Before you scan', level: 2 }).waitFor();
+      await page.keyboard.press('Tab');
+      await focusedButton('I agree — start scan');
+      await page.keyboard.press('Tab');
+      await focusedButton('Try a sample scan instead');
+      await page.keyboard.press('Space');
+      await focusedHeading('Synthetic sample results');
       await visible('Synthetic sample results');
       await visible('Synthetic example — not measurements of your skin.');
       await hidden('Your skin today');
       await checkWidth();
-      await button('See sample routine').click();
+      await keyAction('See sample routine');
+      await focusedHeading('Synthetic sample routine');
       await visible('Synthetic sample routine');
       await visible('Synthetic example — these product suggestions are not personalized to you.');
       await hidden('Your starting routine');
-      await visible('Morning');
-      await visible('Evening');
+      for (const name of ['Morning', 'Evening', 'Top picks by concern']) {
+        await page.getByRole('heading', { name, exact: true, level: 2 }).waitFor();
+      }
       await checkWidth();
-      await button('Start over').click();
+      await keyAction('Start over', 'Space');
+      await focusedHeading('Skin analysis');
       await button('Try a sample scan instead').waitFor();
       await hidden('Synthetic sample routine');
       await hidden('Synthetic sample results');
@@ -335,19 +380,42 @@ try {
       await hidden('Synthetic sample results');
       assert.equal(await page.evaluate(() => window.cameraRequests), 0);
       assert.deepEqual(unexpected, []);
-      console.log(`WEB SAMPLE PASS: ${viewport.width}×${viewport.height}, labeled results/routine, restart/reload, no camera or unexpected requests`);
+      console.log(`WEB SAMPLE PASS: ${viewport.width}×${viewport.height}, keyboard Tab/Enter/Space, visible focus, heading focus across sample/routine/restart, reload, no camera or unexpected requests`);
 
       // A failed status lookup still allows an explicit request; its rejection
       // remains recoverable and opens no preview.
       await page.evaluate(() => { window.failCameraQuery = true; });
-      await button('I agree — start scan').click();
+      await focusedHeading('Skin analysis');
+      await keyAction('I agree — start scan');
+      await focusedHeading('Camera access');
       await visible('Camera access');
       await visible('Camera access could not be checked. You can request it directly.');
-      await button('Allow camera').click();
+      await keyAction('Allow camera');
       await visible('Camera access was denied. Try again or check your settings.');
+      // A temporary disabled state may blur the focused permission button.
+      // Recovery restores it only when focus was lost to the page body.
+      await focusedButton('Allow camera');
       assert.equal(await page.evaluate(() => window.cameraRequests), 1);
       await hidden('Waiting for camera preview…');
-      await button('Back').click();
+      await keyAction('Back');
+      await focusedHeading('Skin analysis');
+      await button('Try a sample scan instead').waitFor();
+
+      // On the same permission panel, delayed status changes must not
+      // interrupt a user's decision to focus Back while a request waits.
+      await page.evaluate(() => { window.cameraMode = 'held-deny'; window.releaseCamera = undefined; });
+      await keyAction('I agree — start scan');
+      await focusedHeading('Camera access');
+      await visible('Camera access could not be checked. You can request it directly.');
+      await keyAction('Allow camera');
+      await page.waitForFunction(() => typeof window.releaseCamera === 'function');
+      assert.equal(await button('Requesting access…').isDisabled(), true);
+      await tabTo('Back');
+      await page.evaluate(() => window.releaseCamera());
+      await visible('Camera access was denied. Try again or check your settings.');
+      await focusedButton('Back');
+      await page.keyboard.press('Enter');
+      await focusedHeading('Skin analysis');
       await button('Try a sample scan instead').waitFor();
 
       // A permission request can outlive the original screen. Hold the
@@ -395,17 +463,24 @@ try {
       await checkWidth();
 
       // Retrying creates a new preview, still disabled until Expo's ready event.
+      await focusedHeading("Scan couldn't finish");
       await page.evaluate(() => { window.cameraMode = 'ready'; window.releaseCamera = undefined; });
-      await button('Try again').click();
+      await keyAction('Try again');
+      await focusedHeading('Camera preview');
       await visible('Waiting for camera preview…');
       assert.equal(await button('Starting camera…').isDisabled(), true);
+      // A single Tab skips the disabled shutter; a later status update must
+      // not steal focus back to the heading or newly enabled button.
+      await page.keyboard.press('Tab');
+      await focusedButton('Back');
       await page.waitForFunction(() => typeof window.releaseCamera === 'function');
       await page.evaluate(() => window.releaseCamera());
       await visible('Camera preview ready');
       assert.equal(await button('Capture').isEnabled(), true);
+      await focusedButton('Back');
       await checkWidth();
-      // Back is available from a ready preview, returning to the consent page.
-      await button('Back').click();
+      await page.keyboard.press('Enter');
+      await focusedHeading('Skin analysis');
       await button('Try a sample scan instead').waitFor();
       await hidden('Camera preview ready');
       assert.deepEqual(unexpected, []);
@@ -414,13 +489,15 @@ try {
       // Actual Expo shutter, JPEG encode/decode and shared CV quality gate.
       // Only the synthetic media acquisition is replaced: not takePictureAsync,
       // canvas encoding, decoder, inference or app routing.
-      const capture = async (mode, action) => {
+      const capture = async (mode, action, keyboard = false) => {
         const before = await page.evaluate(() => window.cameraRequests);
         await page.evaluate(mode => {
           window.cameraMode = mode;
           window.releaseCamera = undefined;
         }, mode);
-        await button(action).click();
+        if (keyboard) await keyAction(action);
+        else await button(action).click();
+        await focusedHeading('Camera preview');
         await visible('Waiting for camera preview…');
         assert.equal(await button('Starting camera…').isDisabled(), true);
         await page.waitForFunction(() => typeof window.releaseCamera === 'function');
@@ -429,9 +506,11 @@ try {
         await page.waitForFunction(() => [...document.querySelectorAll('video')].some(video =>
           video.videoWidth === 320 && video.videoHeight === 240 && video.readyState === video.HAVE_ENOUGH_DATA));
         assert.equal(await page.evaluate(() => window.cameraRequests), before + 1);
-        await button('Capture').click();
+        if (keyboard) await keyAction('Capture', 'Space');
+        else await button('Capture').click();
       };
       const expectRetake = async message => {
+        await focusedHeading('Not measurable yet');
         await visible('Not measurable yet');
         await visible(message);
         await visible('Nothing was scored from that capture — measuring through these issues would produce numbers that look precise but mean nothing.');
@@ -442,28 +521,34 @@ try {
         await checkWidth();
       };
       const darkMessage = 'Move to better lighting — the image is too dark to measure.';
-      await capture('dark', 'I agree — start scan');
+      await capture('dark', 'I agree — start scan', true);
       await expectRetake(darkMessage);
-      await capture('bright', 'Retake');
+      await capture('bright', 'Retake', true);
       await expectRetake('The image is overexposed. Step away from direct light.');
       await capture('textured', 'Retake');
+      await focusedHeading('Your skin today');
       await visible('Your skin today');
       await visible('Oiliness');
       await hidden('Not measurable yet');
       await hidden('Synthetic sample results');
       await checkWidth();
-      await button('See your routine').click();
+      await keyAction('See your routine');
+      await focusedHeading('Your starting routine');
       await visible('Your starting routine');
       await visible('Morning');
       await visible('Evening');
       await checkWidth();
-      await button('Start over').click();
+      await keyAction('Start over');
+      await focusedHeading('Skin analysis');
       await button('Try a sample scan instead').waitFor();
       await capture('dark', 'I agree — start scan');
       await expectRetake(darkMessage);
-      await button('Back to start').click();
+      // The secondary recovery control is also keyboard reachable.
+      await keyAction('Back to start');
+      await focusedHeading('Skin analysis');
       await button('Try a sample scan instead').waitFor();
       assert.deepEqual(unexpected, []);
+      console.log(`WEB KEYBOARD PASS: ${viewport.width}×${viewport.height}, permission denial and ready status preserve Back focus, startup disabled shutter skipped, camera error/retake, results/routine/restart`);
       console.log(`WEB CAPTURE PASS: ${viewport.width}×${viewport.height}, actual shutter/encode/decode, dark and bright retake, textured pattern accepted, no stale results`);
 
       // Initially hidden must not request a camera even if a synthetic click
